@@ -91,7 +91,7 @@ const Board = (() => {
         h('span', { class: 'tag', style: { background: CAT_COLORS[t.category] || '#eee' }, text: t.category }),
         t.priority === 'High' ? h('span', { class: 'prio', text: 'High' }) : null),
       h('div', { class: 'card-title', text: t.title || 'Untitled task' }),
-      t.source ? h('div', { class: 'src', text: t.source }) : null,
+      t.source ? h('div', { class: 'src', text: t.source + (t.sourceMessages && t.sourceMessages[0] ? ' \u00b7 ' + fmtTime(t.sourceMessages[0].at) : '') }) : null,
       h('div', { class: 'card-bot' },
         h('span', { class: 'who' }, avatar(a), a ? a.name : 'Unassigned'),
         due ? h('span', { class: 'due' + (due.over ? ' over' : ''), text: due.text }) : null));
@@ -110,6 +110,18 @@ const Board = (() => {
     if (collapsed) return;
     box.append(h('div', { class: 'rev-grid' }, open.map(r => {
       const sg = r.suggestion;
+      if (r.kind === 'status') {
+        const to = r.proposedStatus;
+        const yes = to === 'completed' ? 'Mark completed' : to === 'pending' ? 'Reopen' : 'Set in progress';
+        return h('div', { class: 'rev-card status', 'data-review': r.id },
+          h('div', { class: 'card-top' }, h('span', { class: 'tag wa', text: WA }), h('span', { class: 'due', text: fmtTime(r.messages[0].at) })),
+          r.messages.map(m => h('blockquote', { class: 'quote', text: m.text })),
+          h('div', { class: 'why', text: r.reason }),
+          h('div', { class: 'row', style: { marginTop: '8px', marginBottom: '0' } },
+            h('button', { class: 'btn small go', onclick: () => Whiskers.applyStatusReview(r.id), text: yes }),
+            r.taskId ? h('button', { class: 'btn small ghost', onclick: () => go(r.taskId), text: 'Open task' }) : null,
+            h('button', { class: 'btn small ghost', onclick: () => Whiskers.dismissReview(r.id), text: 'Leave as is' })));
+      }
       return h('div', { class: 'rev-card', 'data-review': r.id },
         h('div', { class: 'card-top' }, h('span', { class: 'tag wa', text: WA }), h('span', { class: 'due', text: fmtTime(r.messages[0].at) })),
         r.messages.map(m => h('blockquote', { class: 'quote', text: m.text })),
@@ -250,11 +262,12 @@ const Board = (() => {
     if (t.source) {
       const conf = t.detection && t.detection.confidence;
       kids.push(h('div', { class: 'source' },
-        h('div', { class: 'source-head' }, h('span', { class: 'tag wa', text: t.source }), h('span', { text: 'Detected by Whiskers' })),
+        h('div', { class: 'source-head' }, h('span', { class: 'tag wa', text: t.source }), h('span', { text: 'Detected by Whiskers' }), h('span', { class: 'ctx', text: 'Original message times shown below' })),
         conf === 'medium' ? h('p', { class: 'warn', text: 'Inferred from indirect wording. Please double-check it.' }) : null,
         conf === 'confirmed' ? h('p', { class: 'ok', text: 'You confirmed this from Needs review.' }) : null,
         (t.sourceMessages || []).map(m => h('blockquote', { class: 'quote' }, m.text, h('small', { text: `${fmtTime(m.at)}${m.note ? ' \u00b7 ' + m.note : ''}` }))),
         t.context ? h('p', { class: 'ctx', text: 'Message just before: \u201c' + t.context + '\u201d' }) : null,
+        (t.updates || []).length ? h('div', { class: 'upd' }, h('b', { text: 'Conversation updates' }), t.updates.map(u => h('div', { class: 'ctx', text: `${fmtTime(u.at)} \u00b7 ${u.role === 'me' ? 'You' : 'Nienke'}: \u201c${u.text}\u201d \u2192 ${label(u.set)}` }))) : null,
         t.deadlineText ? h('p', { class: 'ctx', text: 'Deadline wording: \u201c' + t.deadlineText + '\u201d' + (t.due ? '' : ' (not an exact date, so none was set)') }) : null,
         t.detection && t.detection.reasons.length ? h('p', { class: 'ctx', text: 'Why it was picked up: ' + t.detection.reasons.join('. ') }) : null));
     }

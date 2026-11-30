@@ -37,11 +37,11 @@
         <pre id="log"></pre>
       </div>
       <div id="wBlock" hidden>
-        <p>Whiskers watches Nienke's WhatsApp chat for tasks (demo mode). It never replies or sends anything.</p>
+        <p>Whiskers reads a chat export of your conversation with Nienke and finds tasks. It never replies or sends anything.</p>
         <p id="wSummary"></p>
         <div class="row">
           <button id="wOpen" class="btn">Open Whiskers</button>
-          <button id="wCheck" class="btn go">Check now</button>
+          <button id="wCheck" class="btn go">Import chat</button>
         </div>
       </div>
     </div>
@@ -72,8 +72,10 @@
 </dialog>
 <script src="dom.js"></script>
 <script src="demo-tasks.js"></script>
-<script src="demo-whatsapp.js"></script>
+<script src="whiskers-lang.js"></script>
 <script src="whiskers-core.js"></script>
+<script src="chat-import.js"></script>
+<script src="demo-chat.js"></script>
 <script src="cats.js"></script>
 <script src="board.js"></script>
 <script src="whiskers-ui.js"></script>

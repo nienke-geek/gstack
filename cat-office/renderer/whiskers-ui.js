@@ -1,129 +1,234 @@
-// Whiskers UI. Demo mode only: messages come from demo-whatsapp.js, nothing is connected.
-// Whiskers is read-only by design: there is no code in this app that sends or replies to a message.
+// Whiskers UI: chat export import (with preview), daily summary, corrections, alerts.
+// Whiskers only reads a chat export file you choose. It has no way to send or reply to anything.
 const Whiskers = (() => {
-  const Core = WhiskersCore;
+  const Core = WhiskersCore, Imp = ChatImport, Lang = WhiskersLang;
   const ID = 'whiskers';
   const OWNER = Core.DEFAULT_OWNER;
-  const INTERVALS = [[0, 'Off'], [1, 'Every minute (demo)'], [5, 'Every 5 minutes'], [15, 'Every 15 minutes'], [30, 'Every 30 minutes'], [60, 'Every hour']];
-  let S, feed, checking = false, nextAt = 0, replayArmed = false, replayTimer;
+  const DEMO_FILES = {
+    v1: { label: 'Demo export 1 (Android)', name: 'WhatsApp Chat with Nienke Budde.txt', hint: 'The first export: English and Dutch messages, both people.' },
+    v2: { label: 'Demo export 2 (updated, iPhone)', name: 'WhatsApp Chat with Nienke Budde (newer export).txt', hint: 'The same chat exported later, with 4 new messages and a different format.' },
+    group: { label: 'Demo: a group chat', name: 'WhatsApp Chat with Work group.txt', hint: 'Should be refused.' },
+    stranger: { label: 'Demo: someone else\'s chat', name: 'WhatsApp Chat with Mum.txt', hint: 'Should ask who is Nienke.' },
+  };
+  let S, pending = null, checking = false, tryText = '', tryOut = null, lastFile = '';
+  const armed = {};
 
   const $ = id => document.getElementById(id);
-  const sleep = ms => new Promise(r => setTimeout(r, ms));
   const persist = () => window.cats.whiskersSave(S);
   const unread = () => S.notifications.filter(n => !n.read).length;
   const openReviews = () => (S ? S.reviews.filter(r => r.status === 'open') : []);
   const setCat = st => { if (typeof state !== 'undefined') state[ID] = st; };
   const agent = () => agents.find(a => a.id === ID);
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  const ago = ms => {
-    const m = Math.round((Date.now() - ms) / 60e3);
-    return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : Core.fmtShort(ms);
-  };
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const when = ms => new Date(ms).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const ago = ms => { const m = Math.round((Date.now() - ms) / 60e3); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : Core.fmtShort(ms); };
+  const isWA = t => t.source === Core.SOURCE_LABEL;
+  const ctx = () => ({ state: S, tasks: Board.getTasks(), now: Date.now(), owner: OWNER });
+  const findReview = id => S.reviews.find(r => r.id === id);
+  // Two-step button: first click arms it, second click does it.
+  function twoStep(key, label, armedLabel, fn, cls) {
+    const b = h('button', { class: cls || 'btn ghost small', text: armed[key] ? armedLabel : label });
+    b.addEventListener('click', () => {
+      if (!armed[key]) { armed[key] = setTimeout(() => { armed[key] = null; b.textContent = label; }, 3500); b.textContent = armedLabel; return; }
+      clearTimeout(armed[key]); armed[key] = null; fn();
+    });
+    return b;
+  }
 
   async function init() {
-    const loaded = await window.cats.whiskersLoad();
-    S = Object.assign(Core.emptyState(), loaded || {});
-    S.settings = Object.assign({ interval: 0 }, S.settings);
-    feed = makeDemoFeed(Date.now());
-    if (S.settings.interval) nextAt = Date.now() + S.settings.interval * 60e3;
+    S = Core.normalizeState(await window.cats.whiskersLoad());
+    lastFile = await window.cats.importLast();
     $('tabWhiskers').onclick = () => showTab();
     $('bell').onclick = e => { e.stopPropagation(); const p = $('bellPanel'); p.hidden = !p.hidden; renderBell(); };
     document.addEventListener('click', e => { const p = $('bellPanel'); if (!p.hidden && !p.contains(e.target)) p.hidden = true; });
-    setInterval(tick, 1000);
+    setInterval(dailyTick, 60000);
+    dailyTick(true);
     applyAlert();
     renderAll();
   }
 
-  // ---------- checking ----------
-  async function check(trigger) {
-    if (checking) return;
-    checking = true; setCat('working'); renderTab();
-    await sleep(trigger === 'manual' ? 800 : 500);
-    const hasBatch = S.cursor < feed.length;
-    const batch = hasBatch ? feed[S.cursor] : [];
-    if (hasBatch) S.cursor++;
-    const res = Core.processMessages(batch, { state: S, tasks: Board.getTasks(), now: Date.now(), owner: OWNER });
-    S.lastCheck = Date.now();
-    S.lastSummary = { ...res.counts, trigger, at: S.lastCheck, feedDone: !hasBatch };
-    if (S.settings.interval) nextAt = Date.now() + S.settings.interval * 60e3;
-    Board.refresh();
-    await persist();
-    checking = false;
-    applyAlert(); renderAll();
-    announce(res.counts, trigger, !hasBatch);
+  // ---------- daily summary alert (once per day) ----------
+  function dailyTick(quiet) {
+    if (!S || !Board.getTasks().some(isWA)) return;
+    const sum = Core.dailyCheck(S, Board.getTasks(), Date.now());
+    if (!sum) return;
+    persist(); applyAlert(); renderAll();
+    if (!quiet) Board.toast(`Daily summary ready: ${sum.counts.open} open, ${sum.counts.overdue} overdue.`);
   }
 
-  function announce(c, trigger, feedDone) {
+  // ---------- import: choose, preview, confirm ----------
+  function demoText(key) { return makeDemoExports(Date.now())[key]; }
+
+  async function chooseFile() {
+    const r = await window.cats.importChoose();
+    if (r.canceled) return;
+    if (r.error) { pending = { error: r.error, meta: { name: '' } }; return renderTab(); }
+    lastFile = r.name; startPreview(r.text, { name: r.name, source: 'file', note: r.note });
+  }
+  function demoFile(key) { startPreview(demoText(key), { name: DEMO_FILES[key].name, source: 'demo', demoKey: key }); }
+  async function reimportLast() {
+    const li = S.lastImport;
+    if (li && li.source === 'demo' && li.demoKey) return demoFile(li.demoKey);
+    const r = await window.cats.importReimport();
+    if (r.error) { pending = { error: r.error, meta: { name: '' } }; return renderTab(); }
+    startPreview(r.text, { name: r.name, source: 'file', note: r.note });
+  }
+
+  function startPreview(text, meta) {
+    pending = { text, meta, dateOrder: S.settings.dateOrder || null, nienkeName: null };
+    recompute(true);
+  }
+  function dryRun(messages) {
+    const st = JSON.parse(JSON.stringify(S)), tasks = JSON.parse(JSON.stringify(Board.getTasks()));
+    const r = Core.processMessages(messages, { state: st, tasks, now: Date.now(), owner: OWNER });
+    return { counts: r.counts, entries: r.entries };
+  }
+  function recompute(scroll) {
+    const { parsed, result } = Imp.importText(pending.text, { fileName: pending.meta.name, dateOrder: pending.dateOrder, nienkeName: pending.nienkeName });
+    pending.parsed = parsed; pending.result = result;
+    pending.dry = result.ok ? dryRun(result.messages) : null;
+    renderTab();
+    if (scroll) { const el = $('preview'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  }
+  function cancelPreview() { pending = null; renderTab(); }
+
+  async function confirmImport() {
+    if (!pending || !pending.result || !pending.result.ok) return;
+    const r = pending.result;
+    checking = true; setCat('working'); renderTab();
+    await sleep(700);
+    const res = Core.processMessages(r.messages, ctx());
+    S.lastImport = { name: pending.meta.name, at: Date.now(), source: pending.meta.source, demoKey: pending.meta.demoKey || '', counts: res.counts, total: r.messages.length, first: r.first, last: r.last };
+    if (r.ambiguousDates) S.settings.dateOrder = r.dateOrder;
+    pending = null; checking = false;
+    Board.refresh(); dailyTick(true);
+    await persist(); applyAlert(); renderAll();
+    announce(res.counts);
+  }
+
+  function announce(c) {
     const parts = [];
     if (c.tasks) parts.push(plural(c.tasks, 'new task'));
+    if (c.statusUpdates) parts.push(`${plural(c.statusUpdates, 'status update')} from the chat`);
+    if (c.followups) parts.push(plural(c.followups, 'follow-up'));
     if (c.reviews) parts.push(`${c.reviews} to review`);
     if (c.duplicates) parts.push(`${plural(c.duplicates, 'duplicate')} merged`);
-    if (parts.length) Board.toast('Whiskers found ' + parts.join(', ') + '.');
-    else if (trigger === 'manual') Board.toast(feedDone ? 'No new messages. The demo feed is finished (use Replay demo).' : `No new tasks. Whiskers read ${plural(c.read, 'message')}: all ordinary chat.`);
+    Board.toast(parts.length ? 'Imported: ' + parts.join(', ') + '.' : c.alreadySeen ? `Nothing new. All ${plural(c.alreadySeen, 'message')} were imported before.` : 'Imported. No tasks found, only ordinary chat.');
   }
 
-  function tick() {
-    const el = $('nextCheck');
-    if (S.settings.interval && !checking && Date.now() >= nextAt) { check('auto'); return; }
-    if (el) el.textContent = checking ? 'Checking now...' : !S.settings.interval ? 'Auto-check is off' : `Next check in ${Math.max(0, Math.ceil((nextAt - Date.now()) / 1000))}s`;
+  // ---------- demo mode / starting over ----------
+  async function startOver(toDemo) {
+    Board.setTasks(Board.getTasks().filter(t => !isWA(t)));
+    S = Core.normalizeState({ settings: { demoMode: toDemo } });
+    pending = null;
+    Board.refresh(); await persist(); applyAlert(); renderAll();
+    Board.toast(toDemo ? 'Demo reset. Import a demo export to start again.' : 'Switched to your real export. Whiskers starts empty.');
   }
-
-  function applyAlert() { if (!checking) setCat(unread() > 0 ? 'alert' : 'idle'); }
+  async function resetState() { return startOver(true); }
 
   // ---------- notifications ----------
+  const KIND = { task: ['New task', 'tk'], review: ['Needs review', 'rv'], summary: ['Daily summary', 'sm'], followup: ['Follow-up', 'fu'], status: ['Status', 'st'] };
   function renderBell() {
     const n = unread();
     const badge = $('bellCount'); badge.textContent = String(n); badge.hidden = n === 0;
     const p = $('bellPanel'); p.replaceChildren();
     p.append(h('div', { class: 'bell-head' }, h('b', { text: 'Whiskers alerts' }),
       h('button', { class: 'btn small ghost', disabled: n === 0, onclick: e => { e.stopPropagation(); S.notifications.forEach(x => { x.read = true; }); persist(); applyAlert(); renderAll(); }, text: 'Mark all read' })));
-    if (!S.notifications.length) p.append(h('div', { class: 'empty-col', text: 'No alerts yet. Press Check now on the Whiskers tab.' }));
-    S.notifications.slice(0, 12).forEach(x => p.append(h('button', { class: 'bell-item' + (x.read ? '' : ' unread'),
-      onclick: () => { x.read = true; persist(); $('bellPanel').hidden = true; applyAlert(); renderAll(); Board.go(x.taskId || ''); } },
-      h('span', { class: 'tag ' + (x.kind === 'task' ? 'tk' : 'rv'), text: x.kind === 'task' ? 'New task' : 'Needs review' }),
-      h('span', { class: 'bell-title', text: x.title }), h('small', { text: ago(x.at) }))));
+    if (!S.notifications.length) p.append(h('div', { class: 'empty-col', text: 'No alerts yet. Import a chat export on the Whiskers tab.' }));
+    S.notifications.slice(0, 12).forEach(x => {
+      const [label, cls] = KIND[x.kind] || ['Alert', 'tk'];
+      p.append(h('button', { class: 'bell-item' + (x.read ? '' : ' unread'),
+        onclick: () => { x.read = true; persist(); $('bellPanel').hidden = true; applyAlert(); renderAll(); if (x.kind === 'summary') showTab(); else Board.go(x.taskId || ''); } },
+        h('span', { class: 'tag ' + cls, text: label }), h('span', { class: 'bell-title', text: x.title }), h('small', { text: ago(x.at) })));
+    });
   }
+  function applyAlert() { if (!checking) setCat(unread() > 0 ? 'alert' : 'idle'); }
 
-  // ---------- review actions (Board calls these) ----------
-  const findReview = id => S.reviews.find(r => r.id === id);
+  // ---------- your decisions on Needs review ----------
   function createFromReview(id) {
     const r = findReview(id); if (!r) return;
     const t = Core.taskFromReview(r, { tasks: Board.getTasks(), now: Date.now() });
+    if (r.kind !== 'status') Core.teach(S, { label: 'task', text: r.messages[0].text, scope: 'similar', now: Date.now() });
     persist(); Board.refresh(); Board.go(t.id); renderAll();
-    Board.toast('Task created. Edit it if needed.');
+    Board.toast('Task created. Whiskers will treat similar messages as tasks.');
   }
   function mergeReview(id) {
     const r = findReview(id); if (!r || !r.similarTo) return;
     const t = Board.getTasks().find(x => x.id === r.similarTo.taskId);
     if (!t) return Board.toast('The task it matched no longer exists. Use Create task instead.');
     Core.mergeReview(r, t, { now: Date.now() });
-    persist(); Board.refresh(); renderAll();
-    Board.toast(`Added to "${t.title}". No new task created.`);
+    persist(); Board.refresh(); renderAll(); Board.toast(`Added to "${t.title}". No new task created.`);
   }
   function dismissReview(id) {
     const r = findReview(id); if (!r) return;
     Core.dismissReview(r, { now: Date.now() });
+    if (r.kind !== 'status') Core.teach(S, { label: 'chat', text: r.messages[0].text, scope: 'similar', now: Date.now() });
     persist(); Board.refresh(); renderAll();
-    Board.toast('Dismissed. Whiskers will not raise this message again.');
+    Board.toast(r.kind === 'status' ? 'Left as it is.' : 'Dismissed. Whiskers will ignore similar messages.');
   }
-  function makeTaskFromLog(entryId) {
-    const e = S.log.find(x => x.id === entryId); if (!e) return;
-    const review = { id: `r-${e.id}-m`, status: 'open', reason: 'You turned this ordinary message into a task', messages: [{ id: e.id, text: e.text, at: e.at }], suggestion: Core.suggestFromText(e.text, e.at, OWNER), similarTo: null };
-    const t = Core.taskFromReview(review, { tasks: Board.getTasks(), now: Date.now() });
-    e.outcome = 'task'; e.taskId = t.id; e.title = t.title; e.reason = 'Made a task by you';
-    persist(); Board.refresh(); Board.go(t.id); renderAll();
+  function applyStatusReview(id) {
+    const r = findReview(id); if (!r) return;
+    const t = Board.getTasks().find(x => x.id === r.taskId);
+    if (!t) return Board.toast('That task no longer exists.');
+    Core.applyStatusReview(r, t, { now: Date.now() });
+    persist(); Board.refresh(); renderAll(); Board.toast(`"${t.title}" is now ${t.status === 'completed' ? 'completed' : t.status === 'pending' ? 'pending' : 'in progress'}.`);
   }
 
-  // ---------- state resets ----------
-  async function resetState() {
-    S = Object.assign(Core.emptyState(), { settings: S.settings });
-    feed = makeDemoFeed(Date.now());
-    await persist(); applyAlert(); renderAll();
+  // ---------- corrections ----------
+  function teachDialog({ title, intro, text, phraseLabel, save }) {
+    const dlg = h('dialog', { class: 'teach' });
+    const phrase = h('input', { placeholder: 'e.g. a word or short phrase (optional)' });
+    const exact = h('input', { type: 'radio', name: 'scope', value: 'exact' });
+    const similar = h('input', { type: 'radio', name: 'scope', value: 'similar', checked: true });
+    dlg.append(h('form', { method: 'dialog' },
+      h('h2', { text: title }), h('p', { text: intro }), h('blockquote', { class: 'quote', text: text }),
+      h('label', { class: 'check' }, similar, 'This message and similar messages'),
+      h('label', { class: 'check' }, exact, 'Only this exact message'),
+      h('label', { class: 'f', text: phraseLabel }), phrase,
+      h('div', { class: 'row' }, h('button', { class: 'btn go', value: 'ok', text: 'Teach Whiskers' }), h('button', { class: 'btn ghost', value: 'cancel', text: 'Cancel' }))));
+    dlg.addEventListener('close', () => { if (dlg.returnValue === 'ok') save({ scope: exact.checked ? 'exact' : 'similar', phrase: phrase.value.trim() }); dlg.remove(); });
+    document.body.append(dlg); dlg.showModal();
   }
-  async function replay() {
-    Board.setTasks(Board.getTasks().filter(t => t.source !== Core.SOURCE_LABEL));
-    await resetState(); Board.refresh();
-    Board.toast('Demo replayed. Press Check now to start again.');
+  function notATask(entry) {
+    teachDialog({ title: 'This is not a task', intro: 'Whiskers will take it off the board and ignore it from now on.', text: entry.text, phraseLabel: 'Always ignore messages that contain:',
+      save: ({ scope, phrase }) => { Core.rejectTask(S, Board.getTasks(), entry.taskId, { scope, phrase, now: Date.now() }); persist(); Board.refresh(); renderAll(); Board.toast('Removed. You can undo this in the list below.'); } });
+  }
+  function isATask(entry) {
+    teachDialog({ title: 'This is a task', intro: 'Whiskers will make a task from it and look for similar messages in the future.', text: entry.text, phraseLabel: 'Always make a task when a message contains:',
+      save: ({ scope, phrase }) => {
+        const review = { id: `r-${entry.id}-m`, status: 'open', reason: 'You turned this message into a task', messages: [{ id: entry.msgId || entry.id, text: entry.text, at: entry.at }], suggestion: Core.suggestFromText(entry.text, entry.at, OWNER), similarTo: null };
+        const t = Core.taskFromReview(review, { tasks: Board.getTasks(), now: Date.now() });
+        Core.teach(S, { label: 'task', text: entry.text, scope, phrase, now: Date.now() });
+        entry.outcome = 'task'; entry.taskId = t.id; entry.title = t.title; entry.reason = 'Made a task by you';
+        persist(); Board.refresh(); renderAll(); Board.toast('Task created. Whiskers will look for similar messages. Use Open task to edit it.');
+      } });
+  }
+  function notADuplicate(entry) {
+    const t = Core.splitDuplicate(S, Board.getTasks(), entry, { now: Date.now() });
+    if (!t) return Board.toast('The original task is gone.');
+    persist(); Board.refresh(); renderAll(); Board.toast('Now a separate task. Whiskers will not merge these two again.');
+  }
+  function undoStatus(entry) {
+    const t = Core.undoStatus(S, Board.getTasks(), entry, { now: Date.now() });
+    if (!t) return Board.toast('Nothing to undo.');
+    persist(); Board.refresh(); renderAll(); Board.toast(`Back to ${t.status === 'pending' ? 'pending' : 'in progress'}.`);
+  }
+  function restore(entry) {
+    const t = Core.restoreRemoved(S, Board.getTasks(), entry.removedId);
+    if (!t) return Board.toast('Nothing to restore.');
+    persist(); Board.refresh(); renderAll(); Board.toast('Task restored and the lesson forgotten.');
+  }
+  function forgetLesson(id) { Core.forget(S, id); persist(); renderTab(); }
+  function forgetAll() { S.learned = { rules: [], examples: [], distinct: [] }; persist(); renderTab(); Board.toast('Whiskers forgot everything you taught it.'); }
+
+  // dry run of a single message, to show how detection works. Changes nothing.
+  function tryMessage(text) {
+    tryText = text;
+    const dec = Core.learnedDecision(text, S.learned);
+    const r = Core.classifyMessage({ text }, Date.now(), OWNER, {});
+    tryOut = { decision: dec, ...r, lang: Lang.detectLang(text) };
+    renderTab();
   }
 
   // ---------- Whiskers tab ----------
@@ -131,82 +236,167 @@ const Whiskers = (() => {
     ['viewOffice', 'viewBoard'].forEach(id => { $(id).hidden = true; });
     $('viewWhiskers').hidden = false; $('addBtn').style.display = 'none';
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tabWhiskers'));
-    Board.closeDrawer();
-    renderTab();
+    Board.closeDrawer(); renderTab();
   }
 
-  const OUT = {
-    task: ['Task created', 'ok'], duplicate: ['Duplicate, merged', 'dup'], chat: ['Ordinary chat', 'chat'], review: ['Needs review', 'rev'],
-  };
+  const OUT = { task: ['Task created', 'ok'], duplicate: ['Duplicate, merged', 'dup'], chat: ['Ordinary chat', 'chat'], review: ['Needs review', 'rev'], followup: ['Follow-up', 'dup'], status: ['Status updated', 'ok'] };
   function entryPill(e) {
     if (e.outcome === 'review') {
-      const r = findReview(e.reviewId);
-      const st = r ? r.status : 'open';
-      return st === 'converted' ? ['Made a task', 'ok'] : st === 'merged' ? ['Added to existing task', 'dup'] : st === 'dismissed' ? ['Not a task', 'chat'] : ['Needs review', 'rev'];
+      const r = findReview(e.reviewId); const st = r ? r.status : 'open';
+      return st === 'converted' ? ['Resolved by you', 'ok'] : st === 'merged' ? ['Added to existing task', 'dup'] : st === 'dismissed' ? ['Dismissed', 'chat'] : ['Needs review', 'rev'];
     }
-    return OUT[e.outcome];
+    return OUT[e.outcome] || ['', 'chat'];
+  }
+  function entryItem(e, withActions) {
+    const [label, cls] = entryPill(e);
+    const lang = Lang.detectLang(e.text);
+    const rv = e.outcome === 'review' ? findReview(e.reviewId) : null;
+    return h('li', { class: 'wl' },
+      h('div', { class: 'wl-top' }, h('span', { class: 'wpill ' + cls, text: label }), h('span', { class: 'wmeta' }, h('span', { class: 'lang', text: lang.toUpperCase() }), ' ', when(e.at))),
+      h('blockquote', { class: 'quote', text: e.text }),
+      h('div', { class: 'wl-why', text: (e.title ? `${e.title}. ` : '') + e.reason }),
+      withActions ? h('div', { class: 'row', style: { marginBottom: '0' } },
+        e.taskId && e.outcome !== 'chat' ? h('button', { class: 'btn small ghost', onclick: () => Board.go(e.taskId), text: 'Open task' }) : null,
+        e.outcome === 'task' ? h('button', { class: 'btn small ghost', onclick: () => notATask(e), text: 'Not a task…' }) : null,
+        e.outcome === 'duplicate' && e.taskId ? h('button', { class: 'btn small ghost', onclick: () => notADuplicate(e), text: 'Not a duplicate' }) : null,
+        e.outcome === 'status' ? h('button', { class: 'btn small ghost', onclick: () => undoStatus(e), text: 'Undo status' }) : null,
+        e.outcome === 'chat' && e.removedId ? h('button', { class: 'btn small ghost', onclick: () => restore(e), text: 'Undo, it was a task' }) : null,
+        e.outcome === 'chat' && !e.removedId ? h('button', { class: 'btn small ghost', onclick: () => isATask(e), text: 'It is a task…' }) : null,
+        rv && rv.status === 'open' ? h('button', { class: 'btn small ghost', onclick: () => Board.go(''), text: 'Go to Needs review' }) : null) : null);
+  }
+
+  const tile = (n, l) => h('div', { class: 'stat' }, h('b', { text: String(n) }), h('span', { text: l }));
+
+  function renderPreview() {
+    if (!pending) return null;
+    const m = pending.meta, r = pending.result, p = pending.parsed;
+    if (pending.error) return h('div', { id: 'preview', class: 'w-card preview bad' }, h('h3', { text: 'Could not read the file' }), h('p', { text: pending.error }), h('button', { class: 'btn ghost small', onclick: cancelPreview, text: 'Close' }));
+    const head = h('div', { class: 'wl-top' }, h('h3', { style: { margin: '0' }, text: 'Preview, nothing is imported yet' }), h('small', { text: m.name }));
+    const order = (p.dateOrder === 'ambiguous' || pending.dateOrder || (r && r.code === 'dates')) ? h('div', { class: 'row', style: { alignItems: 'center' } },
+      h('b', { text: 'Dates are written as:' }),
+      ...['dmy', 'mdy'].map(v => h('label', { class: 'check', style: { margin: '0' } }, h('input', { type: 'radio', name: 'dord', value: v, checked: p.usedOrder === v, onchange: () => { pending.dateOrder = v; recompute(); } }), v === 'dmy' ? 'Day first (31/12)' : 'Month first (12/31)'))) : null;
+    if (!r.ok) {
+      const pick = r.participants && r.participants.length && r.code === 'choose'
+        ? h('div', { class: 'row', style: { alignItems: 'center' } }, h('b', { text: 'Nienke is:' }),
+          h('select', { id: 'pickNienke', onchange: e => { pending.nienkeName = e.target.value; recompute(); } }, h('option', { value: '', text: 'Choose…' }), r.participants.map(n => h('option', { value: n, text: n })))) : null;
+      return h('div', { id: 'preview', class: 'w-card preview ' + (r.code === 'choose' ? '' : 'bad') }, head, h('p', { class: r.code === 'group' ? 'refuse' : '', text: r.error }), order, pick,
+        r.code === 'group' ? h('p', { class: 'meta', text: 'Nothing was read, stored or imported from this file.' }) : null,
+        h('button', { class: 'btn ghost small', onclick: cancelPreview, text: 'Close' }));
+    }
+    const d = pending.dry, c = d.counts;
+    const fresh = r.messages.length - c.alreadySeen;
+    return h('div', { id: 'preview', class: 'w-card preview' }, head,
+      h('p', { class: 'meta' }, `${r.format === 'ios' ? 'iPhone' : 'Android'} export, ${plural(r.messages.length, 'message')} from ${when(r.first)} to ${when(r.last)}${m.note ? '. ' + m.note : ''}`),
+      h('div', { class: 'row', style: { alignItems: 'center' } }, h('b', { text: 'Nienke is:' }),
+        h('select', { id: 'pickNienke', onchange: e => { pending.nienkeName = e.target.value; recompute(); } }, r.participants.map(n => h('option', { value: n, selected: n === r.nienke, text: n }))),
+        h('span', { class: 'meta', text: `You are ${r.me || 'the other person'}. ${r.counts.nienke} from Nienke, ${r.counts.me} from you${r.counts.attachments ? `, ${plural(r.counts.attachments, 'attachment')} (never read)` : ''}.` })),
+      order, ...r.warnings.map(w => h('p', { class: 'warn', text: w })),
+      h('div', { class: 'stats' }, tile(c.alreadySeen, 'already imported'), tile(fresh, 'new messages'), tile(c.tasks, 'new tasks'), tile(c.statusUpdates, 'status updates'), tile(c.followups + c.duplicates, 'follow-ups / duplicates'), tile(c.reviews, 'to review')),
+      fresh === 0 ? h('p', { class: 'meta', text: 'Everything in this file was imported before. Nothing would change.' }) : h('p', { class: 'meta', text: 'This is what would happen. Whiskers only reads. Your messages are used to see what is done or in progress, never to make tasks.' }),
+      d.entries.length ? h('ul', { class: 'wlog small', style: { maxHeight: '260px' } }, d.entries.slice(0, 25).map(e => entryItem(e, false))) : null,
+      h('div', { class: 'row', style: { marginTop: '10px' } },
+        h('button', { id: 'doImport', class: 'btn go', disabled: fresh === 0 || checking, onclick: confirmImport, text: fresh ? `Import ${plural(fresh, 'new message')}` : 'Nothing to import' }),
+        h('button', { class: 'btn ghost', onclick: cancelPreview, text: 'Cancel' })));
+  }
+
+  function renderSummary() {
+    const sum = Core.buildSummary(Board.getTasks(), S, Date.now());
+    const c = sum.counts, g = sum.groups;
+    const sec = (title, arr, cls) => (arr.length ? h('div', { class: 'sum-sec ' + (cls || '') }, h('b', { text: `${title} (${arr.length})` }), arr.map(t => h('button', { class: 'sum-item', onclick: () => Board.go(t.id) }, t.title, h('small', { text: (t.due ? 'due ' + new Date(t.due + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : 'no date') + (t.priority === 'High' ? ' · High' : '') + (t.status === 'in_progress' ? ' · in progress' : '') })))) : null);
+    const hist = Object.keys(S.summaries).sort().reverse().slice(0, 5);
+    return h('div', { class: 'w-card', id: 'summary' },
+      h('h3', { text: 'Daily summary of tasks from Nienke' }),
+      h('div', { class: 'stats' }, tile(c.open, 'open'), tile(c.inProgress, 'in progress'), tile(c.overdue, 'overdue'), tile(c.dueToday, 'due today'), tile(c.dueTomorrow, 'due tomorrow'), tile(c.review, 'to review')),
+      c.open === 0 ? h('p', { class: 'meta', text: 'No open tasks from Nienke. Import a chat export to get started.' }) : null,
+      sec('Overdue', g.overdue, 'over'), sec('Due today', g.dueToday), sec('Due tomorrow', g.dueTomorrow), sec('Later this week', g.thisWeek), sec('Later', g.later), sec('No deadline', g.noDeadline),
+      sum.completedRecently.length ? h('p', { class: 'meta', text: `Completed in the last 24 hours: ${sum.completedRecently.map(t => t.title).join(', ')}` }) : null,
+      h('div', { class: 'row', style: { marginTop: '8px' } },
+        h('button', { class: 'btn small', onclick: async () => { try { await navigator.clipboard.writeText(sum.text); Board.toast('Summary copied. Nothing was sent anywhere.'); } catch { Board.toast('Could not copy. Select the text instead.'); } }, text: 'Copy as text' }),
+        h('button', { class: 'btn small ghost', onclick: () => Board.go(''), text: 'Open Task board' })),
+      hist.length ? h('p', { class: 'meta', text: 'Earlier: ' + hist.map(k => `${new Date(k + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}: ${S.summaries[k].open} open, ${S.summaries[k].overdue} overdue`).join(' | ') }) : null);
+  }
+
+  function renderLearned() {
+    const L = S.learned;
+    const lessons = [
+      ...L.rules.map(r => ({ id: r.id, text: `${r.type === 'task' ? 'Make a task' : 'Ignore'} when a message contains "${r.phrase}"` })),
+      ...L.examples.map(e => ({ id: e.id, text: `${e.label === 'task' ? 'Task' : 'Not a task'}${e.exact ? ' (exact)' : ' (similar)'}: “${e.text.length > 60 ? e.text.slice(0, 58) + '…' : e.text}”` })),
+      ...L.distinct.map(d => ({ id: d.id, text: 'Keep separate: two requests you said are not duplicates' })),
+    ];
+    return h('div', { class: 'w-card', id: 'learned' }, h('h3', { text: 'What Whiskers learned from you' }),
+      lessons.length ? h('ul', { class: 'plain lessons' }, lessons.map(l => h('li', {}, h('span', { text: l.text }), h('button', { class: 'btn small ghost', onclick: () => forgetLesson(l.id), text: 'Forget' }))))
+        : h('p', { class: 'meta', text: 'Nothing yet. Use "Not a task" or "It is a task" in the list on the left, and Whiskers remembers.' }),
+      lessons.length ? twoStep('forgetall', 'Forget everything', 'Click again to forget all', forgetAll) : null,
+      h('h3', { style: { marginTop: '14px' }, text: 'Try a message' }),
+      h('p', { class: 'meta', text: 'See how Whiskers reads a message, in English or Dutch. Nothing is saved.' }),
+      h('div', { class: 'row' }, h('input', { id: 'tryInput', value: tryText, placeholder: 'Type a message from Nienke', onkeydown: e => { if (e.key === 'Enter') tryMessage(e.target.value); } }), h('button', { id: 'tryBtn', class: 'btn small', onclick: () => tryMessage($('tryInput').value), text: 'Test' })),
+      tryOut ? renderTry() : null);
+  }
+  function renderTry() {
+    const o = tryOut;
+    if (o.decision) return h('div', { id: 'tryOut', class: 'tryout' }, h('b', { text: o.decision.action === 'task' ? 'Would become a task' : 'Would be ignored' }), h('div', { class: 'wl-why', text: 'Because of ' + o.decision.why }));
+    if (!o.items.length) return h('div', { id: 'tryOut', class: 'tryout' }, h('b', { text: 'Ordinary chat, no task' }), h('div', { class: 'wl-why', text: `${o.chatReason} (${o.lang.toUpperCase()})` }));
+    return h('div', { id: 'tryOut', class: 'tryout' }, o.items.map(i => h('div', { class: 'try-item' },
+      h('b', { text: i.kind === 'task' ? `Task: ${i.title}` : i.kind === 'followup' ? `Follow-up${i.obj ? ' on ' + i.obj : ''}` : `Needs review: ${i.suggestion ? i.suggestion.title : i.sentence}` }),
+      h('div', { class: 'wl-why', text: [i.kind === 'task' ? `${i.confidence} confidence` : '', i.due ? `due ${i.due}` : (i.deadlineText ? `timing "${i.deadlineText}", no exact date` : 'no deadline'), (i.priority || (i.suggestion && i.suggestion.priority)) ? `${i.priority || i.suggestion.priority} priority` : '', i.category || '', i.lang === 'nl' ? 'Dutch' : 'English'].filter(Boolean).join(' · ') }),
+      h('div', { class: 'wl-why', text: i.reasons.join('. ') }))));
+  }
+
+  function renderImportCard() {
+    const demo = S.settings.demoMode, li = S.lastImport;
+    return h('div', { class: 'w-card', id: 'importCard' },
+      h('h3', { text: 'Import a chat export' }),
+      h('ol', { class: 'plain steps' }, h('li', { text: 'In WhatsApp, open your chat with Nienke, choose Export chat, then Without media.' }), h('li', { text: 'Save the file, then choose it here. You see a preview before anything changes.' }), h('li', { text: 'Export again later and import the new file. Messages already imported are skipped.' })),
+      demo ? h('div', { class: 'modebox' }, h('b', { text: 'Demo mode: sample exports, made up.' }),
+        h('div', { class: 'row', style: { marginTop: '8px' } }, Object.entries(DEMO_FILES).map(([k, f]) => h('button', { class: 'btn small' + (k === 'v1' ? ' go' : ' ghost'), title: f.hint, onclick: () => demoFile(k), text: f.label }))),
+        h('div', { class: 'row', style: { marginBottom: '0' } }, h('button', { class: 'btn small ghost', disabled: true, title: 'Switch to your real export first', text: 'Choose export file…' }),
+          twoStep('real', 'Switch to my real export…', 'Click again: clears the demo tasks', () => startOver(false))))
+        : h('div', { class: 'modebox real' }, h('b', { text: 'Your real export. Everything stays on this computer.' }),
+          h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { id: 'chooseFile', class: 'btn go', onclick: chooseFile, text: 'Choose export file…' }), h('button', { class: 'btn small ghost', disabled: !lastFile, title: lastFile, onclick: reimportLast, text: lastFile ? `Import ${lastFile} again` : 'Import last file again' }))),
+      demo && li ? h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { id: 'again', class: 'btn small ghost', onclick: reimportLast, text: 'Import the same file again (should add nothing)' })) : null,
+      li ? h('p', { class: 'meta', text: `Last import: ${li.name}, ${ago(li.at)}. ${plural(li.total - li.counts.alreadySeen, 'new message')}, ${li.counts.alreadySeen} already imported.` }) : h('p', { class: 'meta', text: 'No import yet.' }));
   }
 
   function renderTab() {
     const root = $('viewWhiskers'); if (!root || !S) return;
-    const a = agent(), sum = S.lastSummary;
-    const stat = (n, l) => h('div', { class: 'stat' }, h('b', { text: String(n) }), h('span', { text: l }));
+    const a = agent();
+    const keep = $('tryInput') ? $('tryInput').value : tryText; tryText = keep;
     root.replaceChildren(
       h('div', { class: 'w-hero' },
         h('img', { class: 'av big', src: a ? Board.avatar(a).src : '', alt: 'Whiskers' }),
         h('div', {}, h('h2', { text: 'Whiskers, WhatsApp Task Monitor' }),
-          h('div', { class: 'pills' }, h('span', { class: 'pill', style: { background: '#ffd166' }, text: 'Demo mode' }), h('span', { class: 'pill', style: { background: '#fff' }, text: 'Not connected to WhatsApp' }), h('span', { class: 'pill', style: { background: '#b7e4c7' }, text: 'Read only, never replies' }))),
-        h('button', { class: 'btn ghost', disabled: true, title: 'Demo mode only for now. No real account is connected.', text: 'Connect WhatsApp (not yet)' })),
+          h('div', { class: 'pills' }, h('span', { class: 'pill', style: { background: S.settings.demoMode ? '#ffd166' : '#b7e4c7' }, text: S.settings.demoMode ? 'Demo mode' : 'Real export' }), h('span', { class: 'pill', style: { background: '#fff' }, text: 'Not connected to WhatsApp' }), h('span', { class: 'pill', style: { background: '#b7e4c7' }, text: 'Read only, never replies' }))),
+        checking ? h('span', { class: 'pill', style: { background: '#8ecae6', marginLeft: 'auto' }, text: 'Reading…' }) : null),
+      h('div', { class: 'w-grid' }, renderImportCard(),
+        h('div', { class: 'w-card' }, h('h3', { text: 'What Whiskers is allowed to see' }),
+          h('ul', { class: 'plain' },
+            h('li', { text: 'Only the exported one-to-one chat with Nienke, a file you choose' }),
+            h('li', { text: 'Group chats are refused. Nothing from them is read or kept' }),
+            h('li', { text: 'Nienke’s messages can become tasks. Your own messages are only used to see what is done or in progress' }),
+            h('li', { text: 'No connection to WhatsApp. It cannot reply or send anything' }),
+            h('li', { text: 'Unclear messages wait in Needs review until you decide' }),
+            h('li', { text: 'Stored only on this computer. Delete it any time with Start over below' })))),
+      renderPreview(),
+      renderSummary(),
       h('div', { class: 'w-grid' },
         h('div', { class: 'w-card' },
-          h('h3', { text: 'What Whiskers is allowed to see' }),
-          h('ul', { class: 'plain' },
-            h('li', { text: 'Only messages from Nienke Budde in her own one-to-one chat' }),
-            h('li', { text: 'Other chats, groups and people are never read; their text is not stored' }),
-            h('li', { text: 'Whiskers cannot reply or send anything. You handle every task yourself' }),
-            h('li', { text: 'Unclear messages wait in Needs review until you decide' }))),
-        h('div', { class: 'w-card' },
-          h('h3', { text: 'Check for new messages' }),
-          h('div', { class: 'row' },
-            h('button', { id: 'checkNow', class: 'btn go', disabled: checking, onclick: () => check('manual'), text: checking ? 'Checking...' : 'Check now' }),
-            h('select', { id: 'interval', onchange: e => { S.settings.interval = +e.target.value; nextAt = S.settings.interval ? Date.now() + S.settings.interval * 60e3 : 0; persist(); renderTab(); } },
-              INTERVALS.map(([v, l]) => h('option', { value: String(v), selected: v === S.settings.interval, text: l })))),
-          h('p', { class: 'meta' }, h('span', { id: 'nextCheck' }), ' (only while Cat Office is open)'),
-          h('p', { class: 'meta', text: S.lastCheck ? `Last check: ${ago(S.lastCheck)}${sum && sum.trigger === 'auto' ? ' (scheduled)' : ''}` : 'No check yet. Demo messages arrive in 3 batches.' }),
-          sum ? h('div', { class: 'stats' }, stat(sum.read, 'read'), stat(sum.tasks, 'new tasks'), stat(sum.reviews, 'to review'), stat(sum.duplicates, 'duplicates'), stat(sum.chat, 'chat'), stat(sum.skipped, 'skipped')) : null,
-          sum && sum.alreadySeen ? h('p', { class: 'meta', text: `${plural(sum.alreadySeen, 'message')} already seen earlier, ignored.` }) : null,
-          sum && sum.skipped ? h('p', { class: 'meta', text: `${plural(sum.skipped, 'message')} not from Nienke's own chat were skipped without being read or stored.` }) : null)),
-      h('div', { class: 'w-card' },
-        h('h3', { text: 'What Whiskers saw (newest first)' }),
-        S.log.length ? h('ul', { class: 'wlog' }, S.log.slice(0, 40).map(e => {
-          const [label, cls] = entryPill(e);
-          return h('li', { class: 'wl' },
-            h('div', { class: 'wl-top' }, h('span', { class: 'wpill ' + cls, text: label }), h('small', { text: Core.fmtShort(e.at) })),
-            h('blockquote', { class: 'quote', text: e.text }),
-            h('div', { class: 'wl-why', text: (e.title ? `${e.title}. ` : '') + e.reason }),
-            e.taskId ? h('button', { class: 'btn small ghost', onclick: () => Board.go(e.taskId), text: 'Open task' }) : null,
-            e.outcome === 'review' && (findReview(e.reviewId) || {}).status === 'open' ? h('button', { class: 'btn small ghost', onclick: () => Board.go(''), text: 'Go to Needs review' }) : null,
-            e.outcome === 'chat' ? h('button', { class: 'btn small ghost', onclick: () => makeTaskFromLog(e.id), text: 'Make it a task' }) : null);
-        })) : h('div', { class: 'empty-col', text: 'Nothing yet. Press Check now.' })),
+          h('h3', { text: 'What Whiskers saw (newest first)' }),
+          S.log.length ? h('ul', { class: 'wlog' }, S.log.slice(0, 40).map(e => entryItem(e, true))) : h('div', { class: 'empty-col', text: 'Nothing yet. Import a chat export.' })),
+        renderLearned()),
       h('div', { class: 'row', style: { marginTop: '12px' } },
-        h('button', { class: 'btn ghost small', onclick: e => {
-          const b = e.currentTarget;
-          if (!replayArmed) { replayArmed = true; b.textContent = 'Click again to replay'; replayTimer = setTimeout(() => { replayArmed = false; b.textContent = 'Replay demo'; }, 3000); return; }
-          clearTimeout(replayTimer); replayArmed = false; replay();
-        }, text: 'Replay demo' }),
-        h('span', { class: 'meta', text: 'Removes tasks created by Whiskers and starts the demo feed again.' })));
-    tick();
+        twoStep('startover', S.settings.demoMode ? 'Replay demo' : 'Start over', 'Click again: removes Whiskers tasks', () => startOver(true)),
+        h('span', { class: 'meta', text: 'Removes the tasks Whiskers made, everything it remembers, and goes back to demo mode.' })));
+    if (document.activeElement === document.body && keep && $('tryInput') && tryOut) { /* keep typed text only */ }
   }
 
   function renderAll() {
     renderBell(); renderTab();
     const rc = openReviews().length;
     const t = $('tabBoard'); if (t) t.textContent = rc ? `Task board (${rc})` : 'Task board';
-    const w = $('wSummary'); if (w) w.textContent = `${plural(rc, 'item')} waiting in Needs review. ${plural(unread(), 'unread alert')}.`;
+    const w = $('wSummary'); if (w) w.textContent = summary();
     if (typeof Board !== 'undefined' && Board.render) Board.render();
   }
-
   const summary = () => `${plural(openReviews().length, 'item')} waiting in Needs review. ${plural(unread(), 'unread alert')}.`;
 
-  return { init, check, summary, openReviews, createFromReview, mergeReview, dismissReview, resetState, showTab, unread: () => (S ? unread() : 0) };
+  return { init, openReviews, createFromReview, mergeReview, dismissReview, applyStatusReview, resetState, showTab, summary, unread: () => (S ? unread() : 0), check: () => showTab() };
 })();

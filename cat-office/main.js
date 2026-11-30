@@ -1,8 +1,9 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const { makeDemoTasks } = require('./renderer/demo-tasks.js');
+const { readExportFile } = require('./zip-read.js');
 
 const DEMO = process.env.CAT_DEMO === '1';
 let win;
@@ -95,6 +96,28 @@ ipcMain.handle('tasks:save', (_e, list) => { saveTasks(list); return true; });
 ipcMain.handle('tasks:reset', () => { const t = makeDemoTasks(Date.now()); saveTasks(t); return t; });
 
 const whiskersFile = () => path.join(app.getPath('userData'), 'whiskers.json');
+
+// Chat export import. The window never gives us a path: the user picks the file in a native dialog, and we only
+// remember that one path so "import again" can re-read the same file. We read it once, in memory, and hand back text.
+const importPathFile = () => path.join(app.getPath('userData'), 'whiskers-import-path.json');
+let lastImportPath = '';
+try { lastImportPath = JSON.parse(fs.readFileSync(importPathFile(), 'utf8')).path || ''; } catch { /* first run */ }
+function readExport(file) {
+  if (!/\.(txt|zip)$/i.test(file)) return { error: 'Please choose the .txt or .zip file WhatsApp made with "Export chat".' };
+  try {
+    const { text, note } = readExportFile(fs.readFileSync(file));
+    return { name: path.basename(file), text, note };
+  } catch (e) { return { error: e.message }; }
+}
+ipcMain.handle('import:choose', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose your WhatsApp chat export with Nienke', properties: ['openFile'], filters: [{ name: 'WhatsApp chat export', extensions: ['txt', 'zip'] }] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  const out = readExport(r.filePaths[0]);
+  if (!out.error) { lastImportPath = r.filePaths[0]; fs.mkdirSync(path.dirname(importPathFile()), { recursive: true }); fs.writeFileSync(importPathFile(), JSON.stringify({ path: lastImportPath })); }
+  return out;
+});
+ipcMain.handle('import:reimport', () => (lastImportPath && fs.existsSync(lastImportPath) ? readExport(lastImportPath) : { error: 'The last file is no longer there. Choose the export file again.' }));
+ipcMain.handle('import:last', () => (lastImportPath ? path.basename(lastImportPath) : ''));
 ipcMain.handle('whiskers:load', () => { try { return JSON.parse(fs.readFileSync(whiskersFile(), 'utf8')); } catch { return null; } });
 ipcMain.handle('whiskers:save', (_e, state) => {
   fs.mkdirSync(path.dirname(whiskersFile()), { recursive: true });
