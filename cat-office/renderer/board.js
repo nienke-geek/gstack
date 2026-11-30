@@ -67,7 +67,8 @@ const Board = (() => {
   function visible() {
     const q = search.trim().toLowerCase();
     return tasks.filter(t =>
-      (filterCat === 'all' || (filterCat === 'other' ? t.forWho === 'other' : filterCat === 'src' ? t.source === WA : filterCat === 'none' ? !agentOf(t) : t.assignee === filterCat)) &&
+      (filterCat === 'archived' ? !!t.archived : !t.archived) &&
+      (filterCat === 'all' || filterCat === 'archived' || (filterCat === 'followup' ? !!t.needsFollowUp : filterCat === 'other' ? t.forWho === 'other' : filterCat === 'src' ? t.source === WA : filterCat === 'none' ? !agentOf(t) : t.assignee === filterCat)) &&
       (filterCategory === 'all' || t.category === filterCategory) &&
       (!q || (t.title + ' ' + t.description + ' ' + t.notes).toLowerCase().includes(q)));
   }
@@ -80,6 +81,9 @@ const Board = (() => {
     chips.append(mk('none', [avatar(null), 'Unassigned']));
     chips.append(mk('src', [avatar(agents.find(a => a.kind === 'monitor')), WA]));
     chips.append(mk('other', [avatar(null), 'For ' + (coworkers().join(' / ') || 'co-workers')]));
+    const nFU = tasks.filter(t => t.needsFollowUp && !t.archived).length, nAr = tasks.filter(t => t.archived).length;
+    chips.append(mk('followup', `Needs follow-up (${nFU})`, 'fu'));
+    chips.append(mk('archived', `Archived (${nAr})`, 'ar'));
     const sel = $el('catFilter'); sel.replaceChildren(
       h('option', { value: 'all', text: 'All categories', selected: filterCategory === 'all' }),
       ...CATEGORIES.map(c => h('option', { value: c, text: c, selected: c === filterCategory })));
@@ -92,8 +96,11 @@ const Board = (() => {
       onclick: () => openTask(t.id) },
       h('div', { class: 'card-top' },
         h('span', { class: 'tag', style: { background: CAT_COLORS[t.category] || '#eee' }, text: t.category }),
+        t.reminder ? h('span', { class: 'tag rem', text: 'Reminder' }) : null,
         t.priority === 'High' ? h('span', { class: 'prio', text: 'High' }) : null),
       h('div', { class: 'card-title', text: t.title || 'Untitled task' }),
+      t.needsFollowUp ? h('div', { class: 'fubadge', text: `Needs follow-up \u00b7 ${WhiskersCore.ageDays(t, Date.now())} days` }) : null,
+      t.archived ? h('div', { class: 'fubadge arch', text: 'Archived' }) : null,
       t.source ? h('div', { class: 'src', text: t.source + (t.sourceMessages && t.sourceMessages[0] ? ' \u00b7 ' + fmtTime(t.sourceMessages[0].at) : '') }) : null,
       forLabel(t) ? h('div', { class: 'forwho ' + t.forWho, text: forLabel(t) }) : null,
       h('div', { class: 'card-bot' },
@@ -138,8 +145,30 @@ const Board = (() => {
     })));
   }
 
+  const armedBulk = {};
+  function bulkButton(key, label, armedLabel, fn, cls) {
+    const b = h('button', { class: cls || 'btn small ghost', text: label });
+    b.addEventListener('click', () => {
+      if (!armedBulk[key]) { armedBulk[key] = setTimeout(() => { armedBulk[key] = null; b.textContent = label; }, 3500); b.textContent = armedLabel; return; }
+      clearTimeout(armedBulk[key]); armedBulk[key] = null; fn();
+    });
+    return b;
+  }
+  function renderBulk() {
+    const box = $el('bulk'); box.replaceChildren();
+    const list = filterCat === 'followup' ? visible().filter(t => t.needsFollowUp) : [];
+    box.hidden = !list.length;
+    if (!list.length) return;
+    const ids = list.map(t => t.id), days = hasWhiskers() && Whiskers.followUpDays ? Whiskers.followUpDays() : 14;
+    box.append(h('div', { class: 'rev-head' },
+      h('span', { class: 'rev-title', text: `${list.length} ${list.length === 1 ? 'task needs' : 'tasks need'} follow-up` }),
+      h('span', { class: 'rev-sub', text: 'Nothing has been completed or archived. Open a task to mark it completed, or archive the ones that no longer matter.' }),
+      h('button', { class: 'btn small', onclick: () => { WhiskersCore.bulkKeepWaiting(tasks, ids, days, Date.now()); save(); renderFilters(); renderBoard(); toast(`${list.length} kept waiting. Whiskers checks again in ${days} days.`); }, text: `Keep all waiting ${days} days` }),
+      bulkButton('arch', `Archive all ${list.length}\u2026`, `Click again: archive ${list.length} tasks`, () => { const n = WhiskersCore.bulkArchive(tasks, ids, Date.now()); save(); renderFilters(); renderBoard(); toast(`${n} archived (not completed). Find them under Archived.`); })));
+  }
+
   function renderBoard() {
-    renderReviews();
+    renderReviews(); renderBulk();
     const root = $el('cols'); root.replaceChildren();
     const list = visible();
     for (const s of STATUSES) {
@@ -163,7 +192,7 @@ const Board = (() => {
     if (runs[t.assignee] === t.id) { toast('Stop the cat first, it is still working on this.'); return; }
     if (to === 'completed' && t.external) { toast('This task needs your approval before it can be completed.'); openTask(t.id); return; }
     log(t, to === 'completed' ? 'Marked completed' : `Moved from ${label(t.status)} to ${label(to)}`);
-    t.status = to;
+    t.status = to; t.touchedAt = Date.now(); t.needsFollowUp = false;
     commit(openId === t.id);
   }
 
@@ -240,6 +269,18 @@ const Board = (() => {
       h('button', { class: 'x', title: 'Close', 'aria-label': 'Close', onclick: closeDrawer, text: 'x' })));
     kids.push(h('input', { class: 'title-in', value: t.title, placeholder: 'Task title', onchange: e => { t.title = e.target.value.trim(); log(t, 'Title changed'); commit(false); } }));
 
+    if (t.archived) {
+      kids.push(h('div', { class: 'fubox arch' }, h('b', { text: 'Archived' }), h('p', { text: 'You archived this task. It was not marked completed.' }),
+        h('button', { class: 'btn small', onclick: () => { WhiskersCore.restoreTask(t, Date.now()); commit(true); toast('Restored.'); }, text: 'Restore' })));
+    } else if (t.needsFollowUp) {
+      const days = hasWhiskers() && Whiskers.followUpDays ? Whiskers.followUpDays() : 14;
+      kids.push(h('div', { class: 'fubox' }, h('b', { text: `Needs follow-up: no news for ${WhiskersCore.ageDays(t, Date.now())} days` }),
+        h('p', { text: 'Nothing was changed. You decide what happens to it.' }),
+        h('div', { class: 'row', style: { marginBottom: '0' } },
+          h('button', { class: 'btn small', onclick: () => { WhiskersCore.keepWaiting(t, days, Date.now()); commit(true); toast(`Kept waiting. Checked again in ${days} days.`); }, text: `Still waiting (${days} days)` }),
+          h('button', { class: 'btn small go', onclick: () => { WhiskersCore.completeTask(t, Date.now()); commit(true); toast('Marked completed.'); }, text: 'Mark completed' }),
+          h('button', { class: 'btn small ghost', onclick: () => { WhiskersCore.archiveTask(t, Date.now()); commit(true); toast('Archived, not completed.'); }, text: 'Archive' }))));
+    }
     const outBlock = [
       h('div', { class: 'sec', text: 'Output' }),
       h('pre', { id: 'out', class: t.output ? '' : 'none', text: t.output || (a ? 'No output yet. Press Start work.' : 'No output yet. Assign a cat first.') }),
@@ -284,6 +325,7 @@ const Board = (() => {
     }
     if (a) kids.push(h('p', { class: 'hint', style: { margin: '0 0 10px', fontSize: '13px', opacity: '.7' }, text: `${a.name}: ${a.role}` }));
 
+    if (t.source) kids.push(h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!t.reminder, onchange: e => { t.reminder = e.target.checked; log(t, t.reminder ? 'Marked as a reminder' : 'No longer marked as a reminder'); commit(false); } }), 'This is a reminder (a light flag, not a priority)'));
     kids.push(h('label', { class: 'check' },
       h('input', { type: 'checkbox', checked: t.external, onchange: e => { t.external = e.target.checked; log(t, t.external ? 'Marked as needing approval' : 'Marked as internal only'); commit(false); } }),
       'Involves an external action (send, pay, share). Needs your approval.'));
@@ -309,7 +351,8 @@ const Board = (() => {
       if (!armed) { armed = true; del.textContent = 'Click again to delete'; timer = setTimeout(() => { armed = false; del.textContent = 'Delete task'; }, 3000); return; }
       clearTimeout(timer); tasks = tasks.filter(x => x.id !== t.id); openId = null; save(); renderBoard(); renderDrawer(); toast('Task deleted.');
     });
-    kids.push(h('div', { class: 'row', style: { marginTop: '16px' } }, del));
+    kids.push(h('div', { class: 'row', style: { marginTop: '16px' } }, del,
+      t.source && !t.archived ? h('button', { class: 'btn ghost small', onclick: () => { WhiskersCore.archiveTask(t, Date.now()); commit(true); toast('Archived, not completed.'); }, text: 'Archive' }) : null));
 
     d.replaceChildren(...kids);
     d.scrollTop = scroll;
@@ -380,5 +423,5 @@ const Board = (() => {
     renderFilters();
   }
 
-  return { init, onOutput, onDone, closeDrawer, getTasks: () => tasks, setTasks: l => { tasks = l; }, refresh, go, show, toast, avatar, workers, render: () => { renderFilters(); renderBoard(); }, save };
+  return { showFilter: key => { filterCat = key; show('board'); renderFilters(); renderBoard(); }, init, onOutput, onDone, closeDrawer, getTasks: () => tasks, setTasks: l => { tasks = l; }, refresh, go, show, toast, avatar, workers, render: () => { renderFilters(); renderBoard(); }, save };
 })();

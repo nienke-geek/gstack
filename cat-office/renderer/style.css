@@ -163,3 +163,14 @@ dialog.teach::backdrop { background:rgba(0,0,0,.5); }
 .forwho { display:inline-block; font-size:12px; font-weight:bold; border:2px solid var(--ink); border-radius:999px; padding:0 9px; margin:0 0 6px; }
 .forwho.other { background:#bde0fe; } .forwho.both { background:#ffd6a5; } .forwho.shared { background:#e9edc9; }
 .chip.cw { padding:3px 8px 3px 12px; cursor:default; } .x.small { width:22px; height:22px; font-size:12px; margin-left:4px; line-height:1; padding:0; }
+
+/* older tasks, reminders, archive */
+.tag.rem { background:#fff3c4; }
+.chip.fu { background:#ffe3c4; } .chip.ar { background:#e9e4f0; }
+.fubadge { display:inline-block; font-size:12px; font-weight:bold; background:#ffe3c4; border:2px solid var(--ink); border-radius:999px; padding:0 9px; margin:0 0 6px; }
+.fubadge.arch { background:#e9e4f0; }
+.fubox { background:#ffe3c4; border:4px solid var(--ink); border-radius:14px; padding:10px 12px; margin:6px 0 14px; }
+.fubox.arch { background:#e9e4f0; } .fubox p { margin:4px 0 8px; font-size:13px; }
+.bulk { background:#ffe3c4; color:var(--ink); border:4px dashed var(--ink); border-radius:18px; padding:12px; margin-bottom:14px; }
+.bulk[hidden] { display:none; }
+.stats { grid-template-columns:repeat(auto-fit, minmax(104px, 1fr)); }

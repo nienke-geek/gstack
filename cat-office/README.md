@@ -29,6 +29,9 @@ What it does
 - Tells apart tasks for you, for a co-worker (for example John), for both of you, shared ("we", "let's"), Nienke's own to-dos, and general discussion. Only real requests become tasks. Her own plans and general talk are logged and can be corrected with one click.
 - Long exports: by default only recent messages are imported (the shortest of 30, 90 or 180 days that has at least 100 messages). Older messages are ignored, not read and not stored. You can choose "everything".
 - Status from your replies is applied only when the reply names the task, or is a very short "Done" right after a single request. Anything less certain is ignored or asked.
+- Reminders ("don't forget", "remember to") get a light Reminder tag. It is not a priority and changes nothing else.
+- Older tasks: open tasks with no news for a number of days (you choose: 3 to 90, or off) are flagged "Needs follow-up". This is only a flag.
+  Nothing is completed or archived automatically. For each one you choose: keep waiting, mark completed, or archive (archived is not completed, and can be restored).
 - Daily summary of open tasks from Nienke, with co-workers' tasks listed separately.
 - You can correct it ("Not a task", "It is a task", "Not a duplicate", "Undo status"). It remembers, and you can see and forget what it learned.
 

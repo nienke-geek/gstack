@@ -43,14 +43,30 @@ const Whiskers = (() => {
     $('bell').onclick = e => { e.stopPropagation(); const p = $('bellPanel'); p.hidden = !p.hidden; renderBell(); };
     document.addEventListener('click', e => { const p = $('bellPanel'); if (!p.hidden && !p.contains(e.target)) p.hidden = true; });
     setInterval(dailyTick, 60000);
+    refreshFollowUps();
     dailyTick(true);
     applyAlert();
     renderAll();
   }
 
+  // ---------- old tasks: flag, never complete ----------
+  function refreshFollowUps() {
+    const r = Core.refreshFollowUps(Board.getTasks(), S.settings, Date.now());
+    if (r.flagged || r.cleared) Board.refresh();
+    return r;
+  }
+  function setFollowUp(value) {
+    const v = +value;
+    S.settings.followUp = v ? { enabled: true, days: v } : { enabled: false, days: S.settings.followUp.days };
+    const r = refreshFollowUps(); persist(); renderAll();
+    Board.toast(v ? `${plural(Board.getTasks().filter(t => t.needsFollowUp && !t.archived).length, 'task')} flagged as Needs follow-up. Nothing was completed.` : 'Follow-up flags are off.');
+    return r;
+  }
+
   // ---------- daily summary alert (once per day) ----------
   function dailyTick(quiet) {
     if (!S || !Board.getTasks().some(isWA)) return;
+    if (refreshFollowUps().flagged) persist();
     const sum = Core.dailyCheck(S, Board.getTasks(), Date.now());
     if (!sum) return;
     persist(); applyAlert(); renderAll();
@@ -113,7 +129,7 @@ const Whiskers = (() => {
     if (pending.windowTouched) S.settings.windowDays = pending.windowDays; // only a choice you made is remembered
     if (r.ambiguousDates) S.settings.dateOrder = r.dateOrder;
     pending = null; checking = false;
-    Board.refresh(); dailyTick(true);
+    Board.refresh(); const fu = refreshFollowUps(); dailyTick(true); res.counts.flagged = fu.flagged;
     await persist(); applyAlert(); renderAll();
     announce(res.counts);
   }
@@ -125,6 +141,7 @@ const Whiskers = (() => {
     if (c.followups) parts.push(plural(c.followups, 'follow-up'));
     if (c.reviews) parts.push(`${c.reviews} to review`);
     if (c.duplicates) parts.push(`${plural(c.duplicates, 'duplicate')} merged`);
+    if (c.flagged) parts.push(`${c.flagged} flagged Needs follow-up`);
     Board.toast(parts.length ? 'Imported: ' + parts.join(', ') + '.' : c.alreadySeen ? `Nothing new. All ${plural(c.alreadySeen, 'message')} were imported before.` : 'Imported. No tasks found, only ordinary chat.');
   }
 
@@ -326,7 +343,7 @@ const Whiskers = (() => {
     const hist = Object.keys(S.summaries).sort().reverse().slice(0, 5);
     return h('div', { class: 'w-card', id: 'summary' },
       h('h3', { text: 'Daily summary of tasks from Nienke' }),
-      h('div', { class: 'stats' }, tile(c.open, 'open for you'), tile(c.inProgress, 'in progress'), tile(c.overdue, 'overdue'), tile(c.dueToday, 'due today'), tile(c.forOthers, 'for co-workers'), tile(c.review, 'to review')),
+      h('div', { class: 'stats' }, tile(c.open, 'open for you'), tile(c.inProgress, 'in progress'), tile(c.overdue, 'overdue'), tile(c.dueToday, 'due today'), tile(c.needsFollowUp, 'need follow-up'), tile(c.forOthers, 'for co-workers'), tile(c.review, 'to review')),
       c.open === 0 ? h('p', { class: 'meta', text: 'No open tasks from Nienke. Import a chat export to get started.' }) : null,
       sec('Overdue', g.overdue, 'over'), sec('Due today', g.dueToday), sec('Due tomorrow', g.dueTomorrow), sec('Later this week', g.thisWeek), sec('Later', g.later), sec('No deadline', g.noDeadline), sec('For ' + (coworkers().join(' / ') || 'co-workers'), sum.forOthers),
       sum.completedRecently.length ? h('p', { class: 'meta', text: `Completed in the last 24 hours: ${sum.completedRecently.map(t => t.title).join(', ')}` }) : null,
@@ -396,6 +413,13 @@ const Whiskers = (() => {
             h('li', { text: 'No connection to WhatsApp. It cannot reply or send anything' }),
             h('li', { text: 'Unclear messages wait in Needs review until you decide' }),
             h('li', { text: 'Stored only on this computer. Delete it any time with Start over below' })),
+          h('h3', { style: { marginTop: '12px' }, text: 'Older tasks' }),
+          h('p', { class: 'meta', text: 'Flag open tasks as "Needs follow-up" when there has been no news about them for:' }),
+          h('div', { class: 'row', style: { alignItems: 'center' } },
+            h('select', { id: 'fuSel', onchange: e => setFollowUp(e.target.value) },
+              [[0, 'Never (off)'], [3, '3 days'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']].map(([v, l]) => h('option', { value: String(v), selected: S.settings.followUp.enabled ? v === S.settings.followUp.days : v === 0, text: l }))),
+            h('button', { id: 'fuReview', class: 'btn small ghost', onclick: () => Board.showFilter('followup'), text: `Review ${Board.getTasks().filter(t => t.needsFollowUp && !t.archived).length} flagged` })),
+          h('p', { class: 'meta', text: 'Only a flag. Nothing is completed or archived automatically. You decide: keep waiting, mark completed, or archive.' }),
           h('h3', { style: { marginTop: '12px' }, text: 'Co-workers' }),
           h('p', { class: 'meta', text: 'Whiskers uses these names to tell your tasks from theirs. Applies to the next import.' }),
           h('div', { class: 'chips' }, S.settings.coworkers.map(n => h('span', { class: 'chip on cw' }, n, h('button', { class: 'x small', 'aria-label': 'Remove ' + n, onclick: () => removeCoworker(n), text: 'x' })))),
@@ -420,10 +444,11 @@ const Whiskers = (() => {
     const w = $('wSummary'); if (w) w.textContent = summary();
     if (typeof Board !== 'undefined' && Board.render) Board.render();
   }
+  const followUpDays = () => (S ? S.settings.followUp.days : 14);
   const coworkers = () => (S ? S.settings.coworkers.slice() : ['John']);
   function addCoworker(name) { name = (name || '').trim(); if (!name || S.settings.coworkers.some(n => n.toLowerCase() === name.toLowerCase())) return; S.settings.coworkers.push(name); persist(); renderAll(); Board.toast(`${name} added. It applies to the next import.`); }
   function removeCoworker(name) { S.settings.coworkers = S.settings.coworkers.filter(n => n !== name); persist(); renderAll(); }
   const summary = () => `${plural(openReviews().length, 'item')} waiting in Needs review. ${plural(unread(), 'unread alert')}.`;
 
-  return { coworkers, addCoworker, removeCoworker, init, openReviews, createFromReview, mergeReview, dismissReview, applyStatusReview, resetState, showTab, summary, unread: () => (S ? unread() : 0), check: () => showTab() };
+  return { followUpDays, coworkers, addCoworker, removeCoworker, init, openReviews, createFromReview, mergeReview, dismissReview, applyStatusReview, resetState, showTab, summary, unread: () => (S ? unread() : 0), check: () => showTab() };
 })();
