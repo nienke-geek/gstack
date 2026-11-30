@@ -7,6 +7,10 @@ function makeDemoExports(nowMs) {
   const day = off => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + off); return d; };
   // [dayOffset, 'HH:MM', who, text]
   const BASE = [
+    [-6, '10:15', 'N', 'Could you chase the airline about my refund?'],
+    [-5, '14:30', 'N', 'Please send Sam the March invoice'],
+    [-4, '09:00', 'N', 'Could you check the room booking for the workshop?'],
+    [-4, '09:30', 'N', "Don't forget to send the signed form to the board"],
     [-3, '09:02', 'N', 'Goedemorgen! Hoe was je weekend?'],
     [-3, '09:05', 'A', 'Goedemorgen! Heel fijn, jij?'],
     [-3, '09:14', 'N', 'Ook goed \u{1F60A} Kun je de treinkaartjes naar Utrecht voor de workshop boeken? Ik heb ze nodig voor donderdag.'],
@@ -60,7 +64,7 @@ function makeDemoExports(nowMs) {
   };
   const name = w => (w === 'N' ? NIENKE : ME);
   const android = list => [
-    `${pad(day(-3).getDate())}/${pad(day(-3).getMonth() + 1)}/${day(-3).getFullYear()}, 09:00 - Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.`,
+    `${pad(day(-6).getDate())}/${pad(day(-6).getMonth() + 1)}/${day(-6).getFullYear()}, 09:00 - Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.`,
     ...list.map(([o, hm, w, t]) => { const d = when(o, hm); return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())} - ${name(w)}: ${t}`; }),
   ].join('\n');
   const ios = list => list.map(([o, hm, w, t]) => { const d = when(o, hm); const tx = t === '<Media omitted>' ? 'image omitted' : t; return `‎[${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}:07] ${name(w)}: ${tx}`; }).join('\n');

@@ -10,7 +10,7 @@
   const PRIO_RANK = { Low: 0, Normal: 1, High: 2 };
   const fmtShort = ms => new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const isWA = t => t.source === SOURCE_LABEL;
-  const isOpen = t => t.status !== 'completed';
+  const isOpen = t => t.status !== 'completed' && !t.archived;
   const short = (t, n = 70) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
 
   function emptyState() {
@@ -18,7 +18,7 @@
       processed: {}, reviews: [], log: [], notifications: [], recent: [], removed: [],
       learned: { rules: [], examples: [], distinct: [] },
       summaries: {}, lastSummaryDate: '', lastImport: null,
-      settings: { demoMode: true, coworkers: ['John'] },
+      settings: { demoMode: true, coworkers: ['John'], followUp: { enabled: true, days: 14 } },
     };
   }
   // Fill in anything an older saved file does not have.
@@ -26,6 +26,7 @@
     const s = Object.assign(emptyState(), raw || {});
     s.learned = Object.assign({ rules: [], examples: [], distinct: [] }, s.learned);
     s.settings = Object.assign({ demoMode: true, coworkers: ['John'] }, s.settings);
+    s.settings.followUp = Object.assign({ enabled: true, days: 14 }, s.settings.followUp);
     return s;
   }
 
@@ -107,7 +108,7 @@
       external: false, output: '', proposedAction: '', feedback: '',
       source: SOURCE_LABEL, sourceMessages: [{ id: msg.id, text: msg.text, at: msg.at, part: item.sentence }], updates: [],
       context: prevText || '', deadlineText: item.deadlineText || '', lang: item.lang || 'en',
-      forWho: ['other', 'both', 'shared'].includes(item.for) ? item.for : 'me', forName: item.forName || '',
+      forWho: ['other', 'both', 'shared'].includes(item.for) ? item.for : 'me', forName: item.forName || '', reminder: !!item.reminder,
       detection: { confidence: item.confidence || 'high', reasons: item.reasons || [] },
       history: [{ t: ctx.now, text: `Detected by Whiskers from the chat message of ${fmtShort(msg.at)} (${item.confidence === 'medium' ? 'indirect or inferred wording, please double-check' : item.confidence === 'confirmed' ? 'confirmed by your correction' : 'clear request'})` }],
     };
@@ -157,8 +158,8 @@
     };
 
     // Which task does a message talk about? By the words it uses, otherwise by what was discussed just before.
-    const resolveTarget = (objTokens, cx, msg, wordsOnly) => {
-      const waTasks = ctx.tasks.filter(isWA);
+    const resolveTarget = (objTokens, cx, msg, wordsOnly, includeArchived) => {
+      const waTasks = ctx.tasks.filter(isWA).filter(t => includeArchived || !t.archived);
       if (objTokens.length) {
         const scored = waTasks.map(t => [t, nounMatch(objTokens.join(' '), t)]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
         if (scored.length === 1 || (scored.length > 1 && scored[0][1] > scored[1][1])) return { task: scored[0][0], how: 'words' };
@@ -168,7 +169,7 @@
       const recentTasks = []; let age = 0;
       for (const r of [...cx.win].reverse().slice(0, 6)) {
         if (msg.at - r.at > 48 * 3600e3) break;
-        for (const id of r.taskIds) { const t = taskById(id); if (t && !recentTasks.includes(t)) recentTasks.push(t); }
+        for (const id of r.taskIds) { const t = taskById(id); if (t && !recentTasks.includes(t) && (includeArchived || !t.archived)) recentTasks.push(t); }
         if (recentTasks.length) { age = msg.at - r.at; break; }
       }
       if (recentTasks.length === 1) return { task: recentTasks[0], how: 'recent', age };
@@ -197,7 +198,7 @@
       };
       for (const t of ctx.tasks) {
         if (isWA(t) && isOpen(t)) consider('open_wa', t, taskText(t));
-        else if (isWA(t)) consider('completed_wa', t, taskText(t));
+        else if (isWA(t)) consider(t.archived ? 'archived_wa' : 'completed_wa', t, taskText(t));
         else if (isOpen(t)) consider('open_other', t, t.title);
       }
       for (const r of state.reviews) if (r.status === 'open' && r.kind === 'task') consider('open_review', r, r.messages.map(m => m.text).join(' ') + ' ' + ((r.suggestion && r.suggestion.title) || ''));
@@ -262,7 +263,7 @@
 
         if (item.kind === 'followup') {
           const objTok = item.obj ? [...Lang.nounTokens(item.obj)] : [];
-          const target = resolveTarget(objTok, cx, msg);
+          const target = resolveTarget(objTok, cx, msg, false, true);
           const t = target.task || (target.ambiguous && target.ambiguous.length === 1 && target.ambiguous[0]);
           if (t && isOpen(t)) {
             if (!t.sourceMessages) t.sourceMessages = [];
@@ -275,7 +276,7 @@
             return;
           }
           if (t) { // completed
-            addReview({ kind: 'status', taskId: t.id, proposedStatus: 'pending', similarTo: { taskId: t.id, title: t.title, kind: 'completed_wa' } }, `Nienke followed up on "${t.title}", which is marked completed. Reopen it?`, msg, entryId, { text: sentenceText });
+            addReview({ kind: 'status', taskId: t.id, proposedStatus: 'pending', similarTo: { taskId: t.id, title: t.title, kind: 'completed_wa' } }, `Nienke followed up on "${t.title}", which ${t.archived ? 'you archived. Restore it' : 'is marked completed. Reopen it'}?`, msg, entryId, { text: sentenceText });
             return;
           }
           if (!item.obj) { addReview({ suggestion: null }, 'Asks for an update, but it is not clear on what', msg, entryId, { text: sentenceText }); return; }
@@ -284,7 +285,7 @@
 
         // "I still haven't heard from Sam about the contract": is this about something already on the board?
         if (item.kind === 'task' && item.indirect && item.objText) {
-          const target = resolveTarget([...Lang.nounTokens(item.objText)], cx, msg, true);
+          const target = resolveTarget([...Lang.nounTokens(item.objText)], cx, msg, true, true);
           const t = target.task;
           if (t && isOpen(t)) {
             if (!t.sourceMessages) t.sourceMessages = [];
@@ -297,7 +298,7 @@
             return;
           }
           if (t) {
-            addReview({ kind: 'status', taskId: t.id, proposedStatus: 'pending', similarTo: { taskId: t.id, title: t.title, kind: 'completed_wa' } }, `Nienke followed up on "${t.title}", which is marked completed. Reopen it?`, msg, entryId, { text: sentenceText });
+            addReview({ kind: 'status', taskId: t.id, proposedStatus: 'pending', similarTo: { taskId: t.id, title: t.title, kind: 'completed_wa' } }, `Nienke followed up on "${t.title}", which ${t.archived ? 'you archived. Restore it' : 'is marked completed. Reopen it'}?`, msg, entryId, { text: sentenceText });
             return;
           }
         }
@@ -331,7 +332,8 @@
           return;
         }
         const why = similar
-          ? (similar.kind === 'completed_wa' ? `Similar to a task you already completed: "${similar.title}". Is this a new request?`
+          ? (similar.kind === 'archived_wa' ? `Similar to a task you archived: "${similar.title}". Is this a new request?`
+            : similar.kind === 'completed_wa' ? `Similar to a task you already completed: "${similar.title}". Is this a new request?`
             : similar.kind === 'open_other' ? `May already be on your board: "${similar.title}"`
             : `Might be the same as "${similar.title}"`)
           : item.reasons[0];
@@ -421,6 +423,7 @@
   // status reviews: apply the proposed status
   function applyStatusReview(review, task, ctx) {
     const from = task.status;
+    if (task.archived) { task.archived = false; task.archivedAt = 0; }
     task.status = review.proposedStatus;
     task.history.push({ t: ctx.now, text: `You confirmed: ${STATUS_LABEL[from]} to ${STATUS_LABEL[task.status]} (${review.reason})` });
     review.status = 'converted'; review.resolvedAt = ctx.now; review.taskId = task.id;
@@ -479,10 +482,50 @@
     return t;
   }
 
+  // ---------- old tasks: "Needs follow-up" and archive ----------
+  // Nothing here completes a task. An old task is only flagged. You decide: keep waiting, mark completed, or archive.
+  const DAY = 864e5;
+  const lastTouched = t => Math.max(0, t.touchedAt || 0, ...(t.sourceMessages || []).map(m => m.at || 0), ...(t.updates || []).map(u => u.at || 0));
+  function ageDays(task, now) { const lt = lastTouched(task); return lt ? Math.max(0, Math.floor((now - lt) / DAY)) : 0; }
+  function refreshFollowUps(tasks, settings, now) {
+    const f = (settings && settings.followUp) || { enabled: false, days: 14 };
+    let flagged = 0, cleared = 0;
+    for (const t of tasks) {
+      if (!isWA(t)) continue;
+      const age = ageDays(t, now);
+      const open = (t.status === 'pending' || t.status === 'in_progress') && !t.archived;
+      const snoozed = t.snoozedUntil && t.snoozedUntil > now;
+      const should = !!(f.enabled && f.days > 0 && open && !snoozed && age >= f.days);
+      if (should && !t.needsFollowUp) {
+        t.needsFollowUp = true; t.followUpSince = now;
+        t.history.push({ t: now, text: `Flagged as Needs follow-up: no news about this for ${age} days. Nothing was changed.` }); flagged++;
+      } else if (!should && t.needsFollowUp) { t.needsFollowUp = false; cleared++; }
+    }
+    return { flagged, cleared };
+  }
+  function keepWaiting(task, days, now) {
+    task.snoozedUntil = now + days * DAY; task.needsFollowUp = false;
+    task.history.push({ t: now, text: `You chose to keep waiting. Whiskers will look at it again in ${days} days.` });
+  }
+  function archiveTask(task, now) {
+    task.archived = true; task.archivedAt = now; task.needsFollowUp = false;
+    task.history.push({ t: now, text: 'Archived by you (no longer relevant). It was not marked completed.' });
+  }
+  function restoreTask(task, now) {
+    task.archived = false; task.archivedAt = 0; task.touchedAt = now;
+    task.history.push({ t: now, text: 'Restored from the archive by you.' });
+  }
+  function completeTask(task, now) {
+    const from = task.status; task.status = 'completed'; task.needsFollowUp = false; task.touchedAt = now;
+    task.history.push({ t: now, text: `Marked completed by you (${STATUS_LABEL[from]} to Completed).` });
+  }
+  const bulkArchive = (tasks, ids, now) => { let n = 0; for (const t of tasks) if (ids.includes(t.id) && !t.archived) { archiveTask(t, now); n++; } return n; };
+  const bulkKeepWaiting = (tasks, ids, days, now) => { let n = 0; for (const t of tasks) if (ids.includes(t.id)) { keepWaiting(t, days, now); n++; } return n; };
+
   // ---------- daily summary ----------
   const dayKey = ms => Lang.iso(new Date(ms));
   function buildSummary(tasks, state, nowMs) {
-    const wa = tasks.filter(isWA);
+    const wa = tasks.filter(isWA).filter(t => !t.archived);
     const open = wa.filter(isOpen).filter(t => t.forWho !== 'other');
     const forOthers = wa.filter(isOpen).filter(t => t.forWho === 'other');
     const today = dayKey(nowMs), tomorrow = dayKey(nowMs + 864e5);
@@ -505,13 +548,13 @@
     const completedRecently = wa.filter(t => t.status === 'completed' && t.history.some(h => h.t >= since && /completed|Approved by you/i.test(h.text)));
     const reviews = state.reviews.filter(r => r.status === 'open').length;
     const inProgress = open.filter(t => t.status === 'in_progress');
-    const counts = { forOthers: forOthers.length, open: open.length, pending: open.filter(t => t.status === 'pending').length, inProgress: inProgress.length, awaiting: open.filter(t => t.status === 'awaiting_approval').length, overdue: g.overdue.length, dueToday: g.dueToday.length, dueTomorrow: g.dueTomorrow.length, noDeadline: g.noDeadline.length, newToday: newToday.length, completedRecently: completedRecently.length, review: reviews };
+    const counts = { needsFollowUp: open.filter(t => t.needsFollowUp).length, forOthers: forOthers.length, open: open.length, pending: open.filter(t => t.status === 'pending').length, inProgress: inProgress.length, awaiting: open.filter(t => t.status === 'awaiting_approval').length, overdue: g.overdue.length, dueToday: g.dueToday.length, dueTomorrow: g.dueTomorrow.length, noDeadline: g.noDeadline.length, newToday: newToday.length, completedRecently: completedRecently.length, review: reviews };
     const fmtDay = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
-    const line = t => `- ${t.title}${t.due ? ` (due ${fmtDay(t.due)})` : ''}${t.priority === 'High' ? ', High priority' : ''}${t.status === 'in_progress' ? ', in progress' : ''}`;
+    const line = t => `- ${t.title}${t.due ? ` (due ${fmtDay(t.due)})` : ''}${t.priority === 'High' ? ', High priority' : ''}${t.status === 'in_progress' ? ', in progress' : ''}${t.reminder ? ', reminder' : ''}${t.needsFollowUp ? ', needs follow-up' : ''}`;
     const sec = (title, arr) => (arr.length ? [`${title} (${arr.length})`, ...arr.map(line), ''] : []);
     const lines = [
       `Tasks from Nienke, ${new Date(nowMs).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}`,
-      `${counts.open} open (${counts.inProgress} in progress), ${counts.overdue} overdue, ${counts.dueToday} due today, ${counts.review} waiting for your review`, '',
+      `${counts.open} open (${counts.inProgress} in progress), ${counts.overdue} overdue, ${counts.dueToday} due today, ${counts.needsFollowUp} need follow-up, ${counts.review} waiting for your review`, '',
       ...sec('OVERDUE', g.overdue), ...sec('DUE TODAY', g.dueToday), ...sec('DUE TOMORROW', g.dueTomorrow), ...sec('LATER THIS WEEK', g.thisWeek), ...sec('LATER', g.later), ...sec('NO DEADLINE', g.noDeadline),
       ...(forOthers.length ? [`FOR ${[...new Set(forOthers.map(t => t.forName || 'someone else'))].join(' / ').toUpperCase()} (${forOthers.length})`, ...forOthers.map(t => `- ${t.title}${t.due ? ` (due ${fmtDay(t.due)})` : ''}`), ''] : []),
       ...(completedRecently.length ? [`Completed in the last 24 hours (${completedRecently.length})`, ...completedRecently.map(t => `- ${t.title}`), ''] : []),
@@ -535,6 +578,7 @@
     SOURCE_LABEL, DEFAULT_OWNER, emptyState, normalizeState, processMessages, similarity, nounMatch, normalize,
     taskFromReview, mergeReview, dismissReview, applyStatusReview, suggestFromText,
     teach, forget, learnedDecision, markDistinct, isDistinct, rejectTask, restoreRemoved, splitDuplicate, undoStatus,
+    ageDays, refreshFollowUps, keepWaiting, archiveTask, restoreTask, completeTask, bulkArchive, bulkKeepWaiting,
     buildSummary, dailyCheck, fmtShort, parseDeadline: Lang.parseDeadline, classifyMessage: Lang.classifyMessage,
   };
 });

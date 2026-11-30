@@ -95,7 +95,7 @@ test('message IDs are stable: same message, same ID, across formats, apps and ex
   const idsA = new Set(a.map(m => m.id));
   assert.equal(new Set(b.map(m => m.id)).size, b.length, 'no duplicate IDs inside one export');
   assert.equal(b.filter(m => idsA.has(m.id)).length, a.length, 'every message of the older Android export is found again in the newer iPhone export');
-  assert.equal(b.length - a.length, 4); assert.equal(a.length, 38);
+  assert.equal(b.length - a.length, 4); assert.equal(a.length, 42);
   assert.deepEqual(msgs(ex.v1).map(m => m.id), a.map(m => m.id), 'importing twice gives the same IDs');
 });
 
@@ -137,7 +137,7 @@ test('a real file on disk goes through the same path', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-')); const f = path.join(dir, 'WhatsApp Chat with Nienke Budde.txt');
   fs.writeFileSync(f, makeDemoExports(NOW).v1);
   const { text } = readExportFile(fs.readFileSync(f)); const ctx = fresh(); const r = C.processMessages(msgs(text), ctx);
-  assert.equal(r.counts.read, 28); fs.rmSync(dir, { recursive: true });
+  assert.equal(r.counts.read, 32); fs.rmSync(dir, { recursive: true });
 });
 
 test('the importer and the core cannot send, write files or reach the network', () => {

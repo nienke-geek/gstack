@@ -115,6 +115,8 @@
     return null;
   }
   const PERSONAL = /\b(coffee|lunch|dinner|drinks?|holiday|vacation|weekend|party|movie|walk|birthday|sleep|a break|cake|beer|wine|hug|koffie|lunchen|diner|borrel|vakantie|weekendje|feestje|film|wandeling|verjaardag|slapen|taart|bier|wijn|knuffel)\b/i;
+  // A reminder is a light flag on a task, not a priority: "don't forget", "remember to", "reminder"
+  const REMINDER_RE = /\b(?:don'?t forget|do not forget|remember to|remind me|reminder|keep in mind|vergeet niet|denk eraan|herinner(?:ing)?)\b/i;
   const HEDGE = /\b(maybe|perhaps|might|not sure|i wonder|at some point|sometime|eventually|probably|we could|we should probably|should we|what if|one of these days|thinking (?:about|of)|think about|misschien|wellicht|eventueel|ooit|op een gegeven moment|zou kunnen|we zouden|we kunnen|denk eens na|zullen we|laat me weten of)\b/i;
   const TOPIC = /\b(website|invoice|contract|proposal|report|plan|budget|presentation|deck|client|workshop|conference|booking|email|document|schedule|calendar|training|post|article|newsletter|tender|offer|quote|travel|flight|hotel|factuur|offerte|rapport|begroting|presentatie|klant|workshop|conferentie|boeking|agenda|training|artikel|nieuwsbrief|aanbesteding|reis|vlucht|hotel)\b/i;
   const NAME_GREET = /^\s*(?:Hi|Hey|Hello|Dear|Hoi|Hallo|HI|HEY|HELLO)\s+[A-Z][\w'-]*[,!:]?\s+/;
@@ -413,7 +415,7 @@
       if (dl.exact) reasons.push(`Deadline: "${dl.phrase}"`);
       else if (dl.found) reasons.push(`Timing "${dl.phrase}" is not an exact date`);
       if (urgent) reasons.push('Urgent wording');
-      return { ...base, ...forTag, kind: 'task', confidence: direct.strength === 'medium' || resolved || swapped || unnamed ? 'medium' : 'high', title, reasons, verb: direct.verb, resolved: resolved || swapped };
+      return { ...base, ...forTag, kind: 'task', reminder: REMINDER_RE.test(s), confidence: direct.strength === 'medium' || resolved || swapped || unnamed ? 'medium' : 'high', title, reasons, verb: direct.verb, resolved: resolved || swapped };
     }
 
     const follow = matchFollowup(s);
@@ -457,7 +459,7 @@
     if (sg && sg.kind === 'shared') {
       reasons.push('Said as "we" or "let\'s", it probably includes you, please check');
       if (dl.exact) reasons.push(`Deadline: "${dl.phrase}"`);
-      return { ...base, kind: 'task', for: 'shared', forName: '', confidence: 'medium', title: cleanTitle(s.slice(sg.at), dl, short, lang), reasons };
+      return { ...base, kind: 'task', for: 'shared', forName: '', reminder: REMINDER_RE.test(s), confidence: 'medium', title: cleanTitle(s.slice(sg.at), dl, short, lang), reasons };
     }
     if (sg) return { ...base, kind: sg.kind, reasons: [sg.reason] };
     if (/^(?:it|this|that|they|het|dit|dat|ze)\b/i.test(lower) && (dl.found || urgent)) return { ...base, kind: 'modifier', reasons: ['Adds urgency or a deadline to the previous request'] };
@@ -588,5 +590,5 @@
   }
   const tidyHedge = t => cap(t.replace(/\b(maybe|perhaps|probably|at some point|sometime|eventually|one of these days|misschien|wellicht|eventueel|ooit|op een gegeven moment)\b/gi, '').replace(/\b(?:we (?:should|could)(?: probably)?|we zouden|we kunnen) /i, '').replace(/\s{2,}/g, ' ').replace(/[\s,]+$/, '').trim());
 
-  return { whoFor, matchSelfOrGeneral, requestVerbAt, parseDeadline, daysUntil, detectPriority, detectCategory, detectLang, classifySentence, classifyMessage, statusSignals, splitSentences, contentWords, nounTokens, stem, lastNounPhrase, cap, HIGH_RE, VERB_SET, NL_INF, PRON, iso };
+  return { REMINDER_RE, whoFor, matchSelfOrGeneral, requestVerbAt, parseDeadline, daysUntil, detectPriority, detectCategory, detectLang, classifySentence, classifyMessage, statusSignals, splitSentences, contentWords, nounTokens, stem, lastNounPhrase, cap, HIGH_RE, VERB_SET, NL_INF, PRON, iso };
 });

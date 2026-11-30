@@ -141,9 +141,9 @@ test('demo export: exact documented outcome, then an updated export adds only wh
   const ex = makeDemoExports(NOW);
   const ctx = fresh(makeDemoTasks(NOW));
   const r1 = importAndRun(ex.v1, ctx);
-  assert.deepEqual(r1.counts, { own: 1, discussion: 1, forOthers: 1, read: 28, mine: 9, tasks: 14, duplicates: 1, reviews: 4, chat: 7, skipped: 0, alreadySeen: 0, followups: 1, statusUpdates: 6, attachments: 1, learned: 0 });
+  assert.deepEqual(r1.counts, { own: 1, discussion: 1, forOthers: 1, read: 32, mine: 9, tasks: 18, duplicates: 1, reviews: 4, chat: 7, skipped: 0, alreadySeen: 0, followups: 1, statusUpdates: 6, attachments: 1, learned: 0 });
   const wa = ctx.tasks.filter(t => t.source === C.SOURCE_LABEL);
-  assert.equal(wa.length, 14);
+  assert.equal(wa.length, 18);
   assert.ok(wa.every(t => t.sourceMessages[0].at && t.sourceMessages[0].text && t.detection.reasons.length), 'every task keeps the original message with its date and time');
   const status = Object.fromEntries(['Send Sam the signed contract', 'Look at the Q3 expense overview', 'Send Nienke the travel expense overview'].map(t => [t, wa.find(x => x.title === t).status]));
   assert.deepEqual(Object.values(status), ['completed', 'pending', 'completed'], 'done in the chat means completed. A "Done!" four hours later, with several requests in between, is not guessed');
@@ -156,7 +156,7 @@ test('demo export: exact documented outcome, then an updated export adds only wh
 
   const before = JSON.stringify(ctx.tasks), taskCount = ctx.tasks.length;
   const r2 = importAndRun(ex.v2, ctx); // newer export, different app format, 4 new messages
-  assert.deepEqual(r2.counts, { own: 0, discussion: 0, forOthers: 0, read: 3, mine: 1, tasks: 1, duplicates: 0, reviews: 1, chat: 1, skipped: 0, alreadySeen: 38, followups: 0, statusUpdates: 1, attachments: 0, learned: 0 });
+  assert.deepEqual(r2.counts, { own: 0, discussion: 0, forOthers: 0, read: 3, mine: 1, tasks: 1, duplicates: 0, reviews: 1, chat: 1, skipped: 0, alreadySeen: 42, followups: 0, statusUpdates: 1, attachments: 0, learned: 0 });
   assert.equal(ctx.tasks.length, taskCount + 1);
   for (const again of [ex.v2, ex.v1, ex.v2]) { const r = importAndRun(again, ctx); assert.equal(r.counts.tasks + r.counts.reviews + r.counts.duplicates + r.counts.statusUpdates + r.counts.followups, 0); }
   assert.equal(ctx.tasks.length, taskCount + 1);
