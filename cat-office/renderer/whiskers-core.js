@@ -95,12 +95,36 @@
     task.sourceMessages.push({ id: msg.id, text: msg.text, at: msg.at, note: note || 'Repeated request' });
     task.history.push({ t: now, text: `${SOURCE_LABEL} repeated this request (${fmtShort(msg.at)}). Not added as a new task.` });
     if (item && PRIO_RANK[item.priority] > PRIO_RANK[task.priority]) { task.history.push({ t: now, text: `Priority raised to ${item.priority} (urgent wording in the repeat)` }); task.priority = item.priority; }
-    if (item && item.due && !task.due) { task.due = item.due; task.deadlineText = item.deadlineText; task.history.push({ t: now, text: `Deadline added from the repeat: ${item.deadlineText || item.due}` }); }
-    else if (item && item.due && task.due && item.due !== task.due) {
-      task.history.push({ t: now, text: `The repeat mentions a different deadline: ${item.deadlineText || item.due}. Check which one is right. The task's deadline was not changed.` });
-      return { deadlineConflict: true, newDeadline: item.deadlineText || item.due };
+    // A deadline is never added or changed on its own. It becomes a question for you in Needs review.
+    if (item && item.due && item.due !== task.due) {
+      const text = item.deadlineText || item.due;
+      task.history.push({ t: now, text: `The repeat mentions ${task.due ? 'a different' : 'a'} deadline: ${text}. It was NOT applied. It is waiting for your confirmation in Needs review.` });
+      return { deadlineProposal: { due: item.due, text, current: task.due || '' } };
     }
     return {};
+  }
+
+  // Ask before touching a deadline. Idempotent: the same message never asks twice.
+  function proposeDeadline(state, task, proposal, msg, now) {
+    const id = `r-${msg.id}-dl-${task.id}`;
+    const existing = state.reviews.find(r => r.id === id);
+    if (existing) return existing;
+    const fmtDue = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+    const why = proposal.current
+      ? `Nienke mentioned a different deadline (${proposal.text}) for "${short(task.title, 50)}". Your task says ${fmtDue(proposal.current)}. Change it to ${fmtDue(proposal.due)}?`
+      : `Nienke mentioned a deadline (${proposal.text}) for "${short(task.title, 50)}", which has none. Set it to ${fmtDue(proposal.due)}?`;
+    const review = { id, kind: 'deadline', status: 'open', createdAt: now, reason: why, messages: [{ id: msg.id, text: msg.text, at: msg.at }], suggestion: null, similarTo: { taskId: task.id, title: task.title, kind: 'deadline' },
+      taskId: task.id, proposedDue: proposal.due, deadlineText: proposal.text, currentDue: proposal.current };
+    state.reviews.unshift(review);
+    notify(state, { kind: 'review', title: short(why, 90), reviewId: id }, now);
+    return review;
+  }
+  // Only your click applies it.
+  function applyDeadlineReview(review, task, ctx) {
+    const from = task.due;
+    task.due = review.proposedDue; task.deadlineText = review.deadlineText; task.touchedAt = ctx.now;
+    task.history.push({ t: ctx.now, text: `You approved the deadline: ${from || 'none'} to ${review.proposedDue} (${review.deadlineText}).` });
+    review.status = 'converted'; review.resolvedAt = ctx.now; review.taskId = task.id;
   }
 
   function buildTask(item, msg, ctx, idx, prevText) {
@@ -312,8 +336,8 @@
         if (item.kind === 'task' && match && match.rule === 'same' && match.kind === 'open_wa') {
           const merged = mergeIntoTask(match.target, item, msg, ctx.now);
           rec.taskIds.push(match.target.id); counts.duplicates++;
-          log({ id: entryId, msgId: msg.id, at: msg.at, text: sentenceText, outcome: 'duplicate', taskId: match.target.id, reason: `Same request as "${match.target.title}". Not added again.${merged.deadlineConflict ? ` A different deadline was mentioned (${merged.newDeadline}). The task's deadline was NOT changed.` : ''}` });
-          if (merged.deadlineConflict) notify(state, { kind: 'followup', title: `Different deadline mentioned for "${short(match.target.title, 40)}" (${merged.newDeadline}). Not applied, please check.`, taskId: match.target.id }, ctx.now);
+          log({ id: entryId, msgId: msg.id, at: msg.at, text: sentenceText, outcome: 'duplicate', taskId: match.target.id, reason: `Same request as "${match.target.title}". Not added again.${merged.deadlineProposal ? ` A deadline (${merged.deadlineProposal.text}) was mentioned. It was NOT applied: please confirm it in Needs review.` : ''}` });
+          if (merged.deadlineProposal) { const rv = proposeDeadline(state, match.target, merged.deadlineProposal, msg, ctx.now); reviewed.push(rv); counts.reviews++; }
           return;
         }
         if (match && match.rule === 'same' && match.kind === 'open_review') {
@@ -421,10 +445,16 @@
     return task;
   }
   function mergeReview(review, task, ctx) {
-    for (const m of review.messages) mergeIntoTask(task, review.suggestion, m, ctx.now, 'Added from Needs review');
+    let proposal = null;
+    for (const m of review.messages) { const r = mergeIntoTask(task, review.suggestion, m, ctx.now, 'Added from Needs review'); if (r.deadlineProposal) proposal = { p: r.deadlineProposal, m }; }
     review.status = 'merged'; review.resolvedAt = ctx.now; review.taskId = task.id;
+    if (proposal && ctx.state) proposeDeadline(ctx.state, task, proposal.p, proposal.m, ctx.now); // still asks first
+    return { deadlineProposal: proposal ? proposal.p : null };
   }
-  function dismissReview(review, ctx) { review.status = 'dismissed'; review.resolvedAt = ctx.now; }
+  function dismissReview(review, ctx) {
+    review.status = 'dismissed'; review.resolvedAt = ctx.now;
+    if (review.kind === 'deadline' && ctx.tasks) { const t = ctx.tasks.find(x => x.id === review.taskId); if (t) t.history.push({ t: ctx.now, text: `You kept the deadline as it was (${t.due || 'none'}). The mentioned deadline ${review.deadlineText} was not applied.` }); }
+  }
   // status reviews: apply the proposed status
   function applyStatusReview(review, task, ctx) {
     const from = task.status;
@@ -581,7 +611,7 @@
 
   return {
     SOURCE_LABEL, DEFAULT_OWNER, emptyState, normalizeState, processMessages, similarity, nounMatch, normalize,
-    taskFromReview, mergeReview, dismissReview, applyStatusReview, suggestFromText,
+    taskFromReview, mergeReview, dismissReview, applyStatusReview, applyDeadlineReview, proposeDeadline, suggestFromText,
     teach, forget, learnedDecision, markDistinct, isDistinct, rejectTask, restoreRemoved, splitDuplicate, undoStatus,
     ageDays, refreshFollowUps, keepWaiting, archiveTask, restoreTask, completeTask, bulkArchive, bulkKeepWaiting,
     buildSummary, dailyCheck, fmtShort, parseDeadline: Lang.parseDeadline, classifyMessage: Lang.classifyMessage,

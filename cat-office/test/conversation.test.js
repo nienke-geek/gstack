@@ -120,13 +120,25 @@ test('same request in different words is merged; different requests are not', ()
   assert.equal(d.ctx.tasks.length, 2); assert.equal(d.counts.duplicates, 0);
 });
 
-test('a repeat can raise priority and add a missing deadline, and flags a changed one', () => {
+test('a repeat can raise priority, but a new or changed deadline only asks you first', () => {
   const ctx = fresh();
   run(['Please send the Q3 expense overview'], ctx);
   run([msg('Could you send the Q3 expense overview by Friday? Urgent!', { agoMin: 1 })], ctx);
-  assert.equal(ctx.tasks[0].priority, 'High'); assert.equal(ctx.tasks[0].due, '2026-12-04');
+  assert.equal(ctx.tasks[0].priority, 'High');
+  assert.equal(ctx.tasks[0].due, '', 'a deadline is NOT added silently');
+  let dl = ctx.state.reviews.filter(r => r.kind === 'deadline' && r.status === 'open');
+  assert.equal(dl.length, 1); assert.equal(dl[0].proposedDue, '2026-12-04'); assert.equal(dl[0].currentDue, '');
+  assert.ok(ctx.tasks[0].history.some(h => /NOT applied/.test(h.text)));
+  assert.ok(ctx.state.notifications.some(n => n.kind === 'review' && n.reviewId === dl[0].id));
+  C.applyDeadlineReview(dl[0], ctx.tasks[0], { now: NOW });
+  assert.equal(ctx.tasks[0].due, '2026-12-04'); assert.equal(dl[0].status, 'converted');
   run([msg('Please send the Q3 expense overview by Thursday', { agoMin: 0 })], ctx);
-  assert.ok(ctx.tasks[0].history.some(h => /different deadline/.test(h.text))); assert.equal(ctx.tasks[0].due, '2026-12-04'); assert.equal(ctx.tasks.length, 1);
+  assert.equal(ctx.tasks[0].due, '2026-12-04', 'a changed deadline is not applied either'); assert.equal(ctx.tasks.length, 1);
+  dl = ctx.state.reviews.filter(r => r.kind === 'deadline' && r.status === 'open');
+  assert.equal(dl.length, 1); assert.equal(dl[0].currentDue, '2026-12-04');
+  C.dismissReview(dl[0], { now: NOW, tasks: ctx.tasks });
+  assert.equal(ctx.tasks[0].due, '2026-12-04', 'keeping it as is changes nothing');
+  assert.ok(ctx.tasks[0].history.some(h => /kept the deadline/.test(h.text)));
 });
 
 test('similar to another agent\'s task, or a completed one, goes to review', () => {

@@ -177,7 +177,7 @@ const Whiskers = (() => {
   function createFromReview(id) {
     const r = findReview(id); if (!r) return;
     const t = Core.taskFromReview(r, { tasks: Board.getTasks(), now: Date.now() });
-    if (r.kind !== 'status') Core.teach(S, { label: 'task', text: r.messages[0].text, scope: 'similar', now: Date.now() });
+    if (r.kind === 'task') Core.teach(S, { label: 'task', text: r.messages[0].text, scope: 'similar', now: Date.now() });
     persist(); Board.refresh(); Board.go(t.id); renderAll();
     Board.toast('Task created. Whiskers will treat similar messages as tasks.');
   }
@@ -185,15 +185,22 @@ const Whiskers = (() => {
     const r = findReview(id); if (!r || !r.similarTo) return;
     const t = Board.getTasks().find(x => x.id === r.similarTo.taskId);
     if (!t) return Board.toast('The task it matched no longer exists. Use Create task instead.');
-    Core.mergeReview(r, t, { now: Date.now() });
+    Core.mergeReview(r, t, { now: Date.now(), state: S });
     persist(); Board.refresh(); renderAll(); Board.toast(`Added to "${t.title}". No new task created.`);
   }
   function dismissReview(id) {
     const r = findReview(id); if (!r) return;
-    Core.dismissReview(r, { now: Date.now() });
-    if (r.kind !== 'status') Core.teach(S, { label: 'chat', text: r.messages[0].text, scope: 'similar', now: Date.now() });
+    Core.dismissReview(r, { now: Date.now(), tasks: Board.getTasks() });
+    if (r.kind === 'task') Core.teach(S, { label: 'chat', text: r.messages[0].text, scope: 'similar', now: Date.now() });
     persist(); Board.refresh(); renderAll();
-    Board.toast(r.kind === 'status' ? 'Left as it is.' : 'Dismissed. Whiskers will ignore similar messages.');
+    Board.toast(r.kind === 'status' ? 'Left as it is.' : r.kind === 'deadline' ? 'Kept the deadline as it was.' : 'Dismissed. Whiskers will ignore similar messages.');
+  }
+  function applyDeadlineReview(id) {
+    const r = findReview(id); if (!r) return;
+    const t = Board.getTasks().find(x => x.id === r.taskId);
+    if (!t) return Board.toast('That task no longer exists.');
+    Core.applyDeadlineReview(r, t, { now: Date.now() });
+    persist(); Board.refresh(); renderAll(); Board.toast(`Deadline set to ${r.proposedDue}.`);
   }
   function applyStatusReview(id) {
     const r = findReview(id); if (!r) return;
@@ -450,5 +457,5 @@ const Whiskers = (() => {
   function removeCoworker(name) { S.settings.coworkers = S.settings.coworkers.filter(n => n !== name); persist(); renderAll(); }
   const summary = () => `${plural(openReviews().length, 'item')} waiting in Needs review. ${plural(unread(), 'unread alert')}.`;
 
-  return { followUpDays, coworkers, addCoworker, removeCoworker, init, openReviews, createFromReview, mergeReview, dismissReview, applyStatusReview, resetState, showTab, summary, unread: () => (S ? unread() : 0), check: () => showTab() };
+  return { applyDeadlineReview, followUpDays, coworkers, addCoworker, removeCoworker, init, openReviews, createFromReview, mergeReview, dismissReview, applyStatusReview, resetState, showTab, summary, unread: () => (S ? unread() : 0), check: () => showTab() };
 })();

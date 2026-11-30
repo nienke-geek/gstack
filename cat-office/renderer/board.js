@@ -121,6 +121,18 @@ const Board = (() => {
     if (collapsed) return;
     box.append(h('div', { class: 'rev-grid' }, open.map(r => {
       const sg = r.suggestion;
+      if (r.kind === 'deadline') {
+        const fmt = d => (d ? new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }) : 'none');
+        return h('div', { class: 'rev-card status', 'data-review': r.id },
+          h('div', { class: 'card-top' }, h('span', { class: 'tag wa', text: WA }), h('span', { class: 'due', text: fmtTime(r.messages[0].at) })),
+          r.messages.map(m => h('blockquote', { class: 'quote', text: m.text })),
+          h('div', { class: 'why', text: r.reason }),
+          h('div', { class: 'sugg' }, h('b', { text: 'Deadline: ' }), `${fmt(r.currentDue)} \u2192 ${fmt(r.proposedDue)}`),
+          h('div', { class: 'row', style: { marginTop: '8px', marginBottom: '0' } },
+            h('button', { class: 'btn small go', onclick: () => Whiskers.applyDeadlineReview(r.id), text: r.currentDue ? 'Change deadline' : 'Set deadline' }),
+            r.taskId ? h('button', { class: 'btn small ghost', onclick: () => go(r.taskId), text: 'Open task' }) : null,
+            h('button', { class: 'btn small ghost', onclick: () => Whiskers.dismissReview(r.id), text: 'Keep as is' })));
+      }
       if (r.kind === 'status') {
         const to = r.proposedStatus;
         const yes = to === 'completed' ? 'Mark completed' : to === 'pending' ? 'Reopen' : 'Set in progress';

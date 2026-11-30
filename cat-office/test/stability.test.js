@@ -199,13 +199,18 @@ test('12. updated export: a changed deadline is never applied silently', () => {
   const w = workedOnBoard(); const { ctx } = w;
   const r = importText(android([...V1, ...NEW]), ctx);
   assert.equal(w.expense.due, '2026-10-20', 'the deadline did not change');
-  assert.ok(w.expense.history.some(h => /different deadline/.test(h.text) && /was not changed/.test(h.text)), 'it is recorded on the task');
+  assert.ok(w.expense.history.some(h => /different deadline/.test(h.text) && /NOT applied/.test(h.text)), 'it is recorded on the task');
   assert.ok(w.expense.sourceMessages.some(m => /by Thursday/.test(m.text)), 'the new message is attached for you to read');
-  assert.ok(ctx.state.notifications.some(n => /Different deadline mentioned/.test(n.title) && /Not applied/.test(n.title)), 'and you get an alert');
-  assert.ok(/NOT changed/.test(ctx.state.log.find(e => /by Thursday/.test(e.text)).reason));
+  const dl = ctx.state.reviews.find(r => r.kind === 'deadline' && r.status === 'open' && r.taskId === w.expense.id);
+  assert.ok(dl && dl.currentDue === '2026-10-20', 'you are asked in Needs review');
+  assert.ok(ctx.state.notifications.some(n => n.kind === 'review' && n.reviewId === dl.id), 'and you get an alert');
+  assert.ok(/NOT applied/.test(ctx.state.log.find(e => /by Thursday/.test(e.text)).reason));
   assert.ok(r.counts.duplicates >= 1);
-  // a deadline in a repeat for a task with no deadline is recorded as an addition, never a change
+  // a deadline in a repeat for a task with no deadline is never added on its own either
   const t = by(ctx, /Renew the domain/); assert.equal(t.due, '');
+  // importing the same export again does not ask twice
+  importText(android([...V1, ...NEW]), ctx);
+  assert.equal(ctx.state.reviews.filter(r => r.kind === 'deadline' && r.taskId === w.expense.id).length, 1);
 });
 
 test('13. updated export: uncertain messages go to Needs Review, never straight to a task', () => {
