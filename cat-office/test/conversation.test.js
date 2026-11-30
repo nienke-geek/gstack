@@ -141,20 +141,22 @@ test('demo export: exact documented outcome, then an updated export adds only wh
   const ex = makeDemoExports(NOW);
   const ctx = fresh(makeDemoTasks(NOW));
   const r1 = importAndRun(ex.v1, ctx);
-  assert.deepEqual(r1.counts, { read: 24, mine: 9, tasks: 12, duplicates: 1, reviews: 5, chat: 6, skipped: 0, alreadySeen: 0, followups: 1, statusUpdates: 8, attachments: 1, learned: 0 });
+  assert.deepEqual(r1.counts, { own: 1, discussion: 1, forOthers: 1, read: 28, mine: 9, tasks: 14, duplicates: 1, reviews: 4, chat: 7, skipped: 0, alreadySeen: 0, followups: 1, statusUpdates: 6, attachments: 1, learned: 0 });
   const wa = ctx.tasks.filter(t => t.source === C.SOURCE_LABEL);
-  assert.equal(wa.length, 12);
+  assert.equal(wa.length, 14);
   assert.ok(wa.every(t => t.sourceMessages[0].at && t.sourceMessages[0].text && t.detection.reasons.length), 'every task keeps the original message with its date and time');
   const status = Object.fromEntries(['Send Sam the signed contract', 'Look at the Q3 expense overview', 'Send Nienke the travel expense overview'].map(t => [t, wa.find(x => x.title === t).status]));
-  assert.deepEqual(Object.values(status), ['completed', 'completed', 'completed'], 'done in the chat means completed');
-  assert.equal(wa.find(t => /Treinkaartjes/.test(t.title)).status, 'completed');
+  assert.deepEqual(Object.values(status), ['completed', 'pending', 'completed'], 'done in the chat means completed. A "Done!" four hours later, with several requests in between, is not guessed');
+  assert.equal(wa.find(t => /Treinkaartjes/.test(t.title)).status, 'completed', 'the reply names the tickets');
   assert.equal(wa.find(t => /LinkedIn carousel/.test(t.title)).status, 'in_progress', 'in progress in the chat means in progress');
-  assert.equal(wa.find(t => /Status checken/.test(t.title)).status, 'in_progress');
+  assert.equal(wa.find(t => /Status checken/.test(t.title)).status, 'in_progress', 'named in the reply: in progress');
+  assert.equal(wa.find(t => /Take the LinkedIn post/.test(t.title)).forWho, 'other'); assert.equal(wa.find(t => /Take the LinkedIn post/.test(t.title)).forName, 'John');
+  assert.ok(!wa.some(t => /pay the VAT|podcast/i.test(t.title)), 'her own to-do and a general discussion are not tasks');
   assert.equal(wa.find(t => /Domeinnaam/.test(t.title)).status, 'pending');
 
   const before = JSON.stringify(ctx.tasks), taskCount = ctx.tasks.length;
   const r2 = importAndRun(ex.v2, ctx); // newer export, different app format, 4 new messages
-  assert.deepEqual(r2.counts, { read: 3, mine: 1, tasks: 1, duplicates: 0, reviews: 1, chat: 1, skipped: 0, alreadySeen: 34, followups: 0, statusUpdates: 1, attachments: 0, learned: 0 });
+  assert.deepEqual(r2.counts, { own: 0, discussion: 0, forOthers: 0, read: 3, mine: 1, tasks: 1, duplicates: 0, reviews: 1, chat: 1, skipped: 0, alreadySeen: 38, followups: 0, statusUpdates: 1, attachments: 0, learned: 0 });
   assert.equal(ctx.tasks.length, taskCount + 1);
   for (const again of [ex.v2, ex.v1, ex.v2]) { const r = importAndRun(again, ctx); assert.equal(r.counts.tasks + r.counts.reviews + r.counts.duplicates + r.counts.statusUpdates + r.counts.followups, 0); }
   assert.equal(ctx.tasks.length, taskCount + 1);
@@ -198,8 +200,9 @@ test('a task with an old date shows up overdue in the daily summary', () => {
 
 test('resolving reviews: create, merge, dismiss, and status questions', () => {
   const ctx = fresh(makeDemoTasks(NOW));
-  run(['Can you chase Acme about invoice 1042? Still not paid', 'Can you look at it when you get a chance?', 'Maybe we should update the website at some point'], ctx);
-  const [website, look, acme] = ctx.state.reviews;
+  run(['Can you chase Acme about invoice 1042? Still not paid', 'Can you look at it when you get a chance?', 'Maybe you could update the website at some point'], ctx);
+  const find = re => ctx.state.reviews.find(r => re.test(r.messages[0].text));
+  const website = find(/website/), look = find(/look at it/), acme = find(/chase Acme/);
   const t = C.taskFromReview(look, ctx);
   assert.equal(look.status, 'converted'); assert.equal(t.source, C.SOURCE_LABEL); assert.equal(t.sourceMessages[0].text, 'Can you look at it when you get a chance?');
   const existing = ctx.tasks.find(x => x.id === acme.similarTo.taskId); C.mergeReview(acme, existing, ctx);

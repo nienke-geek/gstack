@@ -55,8 +55,10 @@ test('follow-up questions are recognised in both languages', () => {
 });
 
 test('unclear messages go to review, in both languages', () => {
-  for (const t of ['Can you look at it when you get a chance?', 'Maybe we should update the website at some point', "Let's talk about Q4 tomorrow", 'Are you free tomorrow?', 'Did you see my email?', 'I need it asap', 'The tender closes on 12 Dec',
-    'Misschien moeten we de website een keer vernieuwen', 'Laten we morgen even bellen over het Q4 plan', 'Kun je er even naar kijken?', 'Heb je morgen tijd?', 'Heb je mijn mail gezien?']) assert.deepEqual(kinds(t), ['unclear'], `${t} -> ${kinds(t)}`);
+  for (const t of ['Can you look at it when you get a chance?', "Let's talk about Q4 tomorrow", 'Are you free tomorrow?', 'Did you see my email?', 'I need it asap', 'The tender closes on 12 Dec', 'Maybe you can take this course?',
+    'Laten we morgen even bellen over het Q4 plan', 'Kun je er even naar kijken?', 'Heb je morgen tijd?', 'Heb je mijn mail gezien?']) assert.deepEqual(kinds(t), ['unclear'], `${t} -> ${kinds(t)}`);
+  // a tentative idea that is not addressed to you is just discussion, it does not clutter Needs review
+  for (const t of ['Maybe we should update the website at some point', 'Misschien moeten we de website een keer vernieuwen', 'maybe making training videos is easier to start with']) assert.ok(!kinds(t).includes('unclear'), `${t} -> ${kinds(t)}`);
 });
 
 test('two deadlines in one message are flagged, not guessed', () => {

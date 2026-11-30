@@ -18,14 +18,14 @@
       processed: {}, reviews: [], log: [], notifications: [], recent: [], removed: [],
       learned: { rules: [], examples: [], distinct: [] },
       summaries: {}, lastSummaryDate: '', lastImport: null,
-      settings: { demoMode: true },
+      settings: { demoMode: true, coworkers: ['John'] },
     };
   }
   // Fill in anything an older saved file does not have.
   function normalizeState(raw) {
     const s = Object.assign(emptyState(), raw || {});
     s.learned = Object.assign({ rules: [], examples: [], distinct: [] }, s.learned);
-    s.settings = Object.assign({ demoMode: true }, s.settings);
+    s.settings = Object.assign({ demoMode: true, coworkers: ['John'] }, s.settings);
     return s;
   }
 
@@ -49,9 +49,9 @@
   function nounMatch(text, task) {
     const A = Lang.nounTokens(text);
     if (!A.size) return 0;
-    const B = Lang.nounTokens([task.title, ...(task.sourceMessages || []).map(m => m.text)].join(' '));
+    const B = Lang.nounTokens([task.title, ...(task.sourceMessages || []).map(partOf)].join(' '));
     const shared = [...A].filter(x => B.has(x)).length;
-    return shared >= 2 || (shared >= 1 && shared / A.size >= 0.5) ? shared / A.size + shared * 0.01 : 0;
+    return shared >= 2 || (shared === 1 && A.size === 1) ? shared / A.size + shared * 0.01 : 0; // two shared nouns, or a one-word reference like "the contract"
   }
 
   // ---------- corrections Whiskers has learned ----------
@@ -85,7 +85,8 @@
   const markDistinct = (state, a, b, now) => { if (!isDistinct(state, a, b)) state.learned.distinct.push({ id: `d-${now}-${state.learned.distinct.length}`, a, b }); };
 
   // ---------- helpers on tasks ----------
-  const taskText = t => [t.title, ...(t.sourceMessages || []).map(m => m.text)].join(' ');
+  const partOf = m => m.part || m.text; // the sentence a task came from, not the whole message
+  const taskText = t => [t.title, ...(t.sourceMessages || []).map(partOf)].join(' ');
 
   function mergeIntoTask(task, item, msg, now, note) {
     if (!task.sourceMessages) task.sourceMessages = [];
@@ -104,8 +105,9 @@
       description: item.deadlineText ? `Deadline mentioned: "${item.deadlineText}"` : '',
       notes: '', assignee: '', status: 'pending', priority: item.priority || 'Normal', due: item.due || '',
       external: false, output: '', proposedAction: '', feedback: '',
-      source: SOURCE_LABEL, sourceMessages: [{ id: msg.id, text: msg.text, at: msg.at }], updates: [],
+      source: SOURCE_LABEL, sourceMessages: [{ id: msg.id, text: msg.text, at: msg.at, part: item.sentence }], updates: [],
       context: prevText || '', deadlineText: item.deadlineText || '', lang: item.lang || 'en',
+      forWho: ['other', 'both', 'shared'].includes(item.for) ? item.for : 'me', forName: item.forName || '',
       detection: { confidence: item.confidence || 'high', reasons: item.reasons || [] },
       history: [{ t: ctx.now, text: `Detected by Whiskers from the chat message of ${fmtShort(msg.at)} (${item.confidence === 'medium' ? 'indirect or inferred wording, please double-check' : item.confidence === 'confirmed' ? 'confirmed by your correction' : 'clear request'})` }],
     };
@@ -133,9 +135,10 @@
 
   // ---------- main entry ----------
   function processMessages(messages, ctx) {
-    const owner = ctx.owner || DEFAULT_OWNER;
     const state = ctx.state;
-    const counts = { read: 0, mine: 0, tasks: 0, duplicates: 0, reviews: 0, chat: 0, skipped: 0, alreadySeen: 0, followups: 0, statusUpdates: 0, attachments: 0, learned: 0 };
+    const owner = { ...DEFAULT_OWNER, ...(ctx.owner || {}) };
+    if (!owner.coworkers) owner.coworkers = (state.settings && state.settings.coworkers) || [];
+    const counts = { own: 0, discussion: 0, forOthers: 0, read: 0, mine: 0, tasks: 0, duplicates: 0, reviews: 0, chat: 0, skipped: 0, alreadySeen: 0, followups: 0, statusUpdates: 0, attachments: 0, learned: 0 };
     const created = [], reviewed = [], entries = [];
     const log = e => { entries.push(e); state.log.unshift(e); state.log.length = Math.min(state.log.length, 120); };
     const taskById = id => ctx.tasks.find(t => t.id === id);
@@ -162,14 +165,14 @@
         if (scored.length > 1) return { ambiguous: scored.map(x => x[0]) };
       }
       if (wordsOnly) return {};
-      const recentTasks = [];
+      const recentTasks = []; let age = 0;
       for (const r of [...cx.win].reverse().slice(0, 6)) {
         if (msg.at - r.at > 48 * 3600e3) break;
         for (const id of r.taskIds) { const t = taskById(id); if (t && !recentTasks.includes(t)) recentTasks.push(t); }
-        if (recentTasks.length) break;
+        if (recentTasks.length) { age = msg.at - r.at; break; }
       }
-      if (recentTasks.length === 1) return { task: recentTasks[0], how: 'recent' };
-      if (recentTasks.length > 1) return { ambiguous: recentTasks };
+      if (recentTasks.length === 1) return { task: recentTasks[0], how: 'recent', age };
+      if (recentTasks.length > 1) return { ambiguous: recentTasks, age };
       return {};
     };
 
@@ -183,9 +186,10 @@
       return review;
     };
 
-    const findMatch = (text) => {
+    const findMatch = (text, msgId) => {
       let best = null;
       const consider = (kind, target, text2) => {
+        if ((target.sourceMessages || target.messages || []).some(m => m.id === msgId)) return; // same message, a different sentence
         const r = similarity(text, text2);
         if (r.rule === 'none') return;
         if (isDistinct(state, text, text2)) return;
@@ -230,7 +234,7 @@
       let statusHandled = false;
       for (const sig of Lang.statusSignals(msg.text, 'nienke')) {
         const target = resolveTarget(sig.obj, cx, msg);
-        const t = target.task || (target.ambiguous && target.ambiguous[0]);
+        const t = target.task && (target.how === 'words' || target.age <= 3 * 3600e3) ? target.task : null;
         if (!t || t.status === 'completed') continue;
         if (sig.type === 'cancel') {
           addReview({ kind: 'status', taskId: t.id, proposedStatus: 'completed', similarTo: { taskId: t.id, title: t.title, kind: 'cancel' } }, `Nienke says "${t.title}" is no longer needed. Mark it completed?`, msg, `${msg.id}-c`, { text: sig.text }); statusHandled = true;
@@ -249,6 +253,12 @@
       items.forEach((item, idx) => {
         const entryId = `${msg.id}-${idx}`;
         const sentenceText = items.length > 1 ? item.sentence : msg.text;
+
+        if (item.kind === 'own' || item.kind === 'discussion') {
+          counts[item.kind]++;
+          log({ id: entryId, msgId: msg.id, at: msg.at, text: sentenceText, outcome: item.kind, reason: item.reasons[0] });
+          return;
+        }
 
         if (item.kind === 'followup') {
           const objTok = item.obj ? [...Lang.nounTokens(item.obj)] : [];
@@ -293,7 +303,7 @@
         }
 
         const matchText = item.kind === 'task' ? item.title + ' ' + item.sentence : item.sentence;
-        const match = findMatch(matchText);
+        const match = findMatch(matchText, msg.id);
         if (item.kind === 'task' && match && match.rule === 'same' && match.kind === 'open_wa') {
           mergeIntoTask(match.target, item, msg, ctx.now);
           rec.taskIds.push(match.target.id); counts.duplicates++;
@@ -315,6 +325,7 @@
         if (item.kind === 'task' && !similar) {
           const task = buildTask(item, msg, ctx, idx, cx.prevText);
           ctx.tasks.unshift(task); created.push(task); rec.taskIds.push(task.id); counts.tasks++;
+          if (task.forWho === 'other') counts.forOthers++;
           log({ id: entryId, msgId: msg.id, at: msg.at, text: sentenceText, outcome: 'task', taskId: task.id, title: task.title, reason: item.reasons.join('. ') });
           notify(state, { kind: 'task', title: task.title, taskId: task.id }, ctx.now);
           return;
@@ -332,6 +343,8 @@
     };
 
     // ----- your own messages: context and status only, never a new task -----
+    // A change is made on its own only when the reply names the task, or is a very short "Done" right after one request.
+    // Anything less certain becomes a question for you, or is ignored.
     const handleMine = (msg, rec) => {
       counts.mine++;
       const cx = contextFor(msg);
@@ -340,19 +353,31 @@
       const sig = sigs.find(s => s.type === 'done') || sigs[0];
       const target = resolveTarget(sig.obj, cx, msg);
       const text = short(msg.text, 90);
-      if (target.task) {
-        const t = target.task;
-        const to = sig.type === 'done' ? 'completed' : (t.status === 'pending' ? 'in_progress' : t.status);
-        if (to === t.status) { rec.taskIds.push(t.id); return; }
-        const prev = setStatus(t, to, target.how === 'recent' ? 'Matched to the request just before it' : 'Matched by the words you used', msg, ctx, 'me');
-        rec.taskIds.push(t.id); counts.statusUpdates++;
-        log({ id: `${msg.id}-s`, msgId: msg.id, at: msg.at, text: msg.text, outcome: 'status', taskId: t.id, status: to, prevStatus: prev, reason: `You said it is ${to === 'completed' ? 'done' : 'in progress'}: "${t.title}" is now ${STATUS_LABEL[to]}.` });
-        notify(state, { kind: 'status', title: `${STATUS_LABEL[to]}: ${short(t.title, 55)}`, taskId: t.id }, ctx.now);
-      } else if (target.ambiguous) {
-        const t = target.ambiguous[0];
-        const to = sig.type === 'done' ? 'completed' : 'in_progress';
-        if (t.status === to || t.status === 'completed') return;
-        addReview({ kind: 'status', taskId: t.id, proposedStatus: to, similarTo: { taskId: t.id, title: t.title, kind: 'status_guess' } }, `You wrote "${text}", but it could be about several tasks. Is "${t.title}" ${to === 'completed' ? 'done' : 'in progress'}?`, msg, `${msg.id}-s`, { text: msg.text });
+      const to = sig.type === 'done' ? 'completed' : 'in_progress';
+      const apply = (t, how) => {
+        const next = to === 'completed' ? 'completed' : (t.status === 'pending' ? 'in_progress' : t.status);
+        rec.taskIds.push(t.id);
+        if (next === t.status) return;
+        const prev = setStatus(t, next, how, msg, ctx, 'me');
+        counts.statusUpdates++;
+        log({ id: `${msg.id}-s`, msgId: msg.id, at: msg.at, text: msg.text, outcome: 'status', taskId: t.id, status: next, prevStatus: prev, reason: `You said it is ${next === 'completed' ? 'done' : 'in progress'}: "${t.title}" is now ${STATUS_LABEL[next]}.` });
+        notify(state, { kind: 'status', title: `${STATUS_LABEL[next]}: ${short(t.title, 55)}`, taskId: t.id }, ctx.now);
+      };
+      const ask = t => {
+        if (!t || t.status === 'completed' || sig.type !== 'done') return;
+        addReview({ kind: 'status', taskId: t.id, proposedStatus: 'completed', similarTo: { taskId: t.id, title: t.title, kind: 'status_guess' } }, `You wrote "${text}". Is "${t.title}" done?`, msg, `${msg.id}-s`, { text: msg.text });
+      };
+      if (target.task && target.how === 'words') return apply(target.task, 'Matched by the words you used');
+      if (target.task && target.how === 'recent') {
+        if (sig.obj.length) { rec.taskIds.push(target.task.id); return; } // it names something else: not a reason to touch this task
+        const veryShort = sig.wordCount <= 8 && target.age <= 3 * 3600e3;
+        if (sig.type === 'done' && veryShort) return apply(target.task, 'Matched to the request just before it');
+        rec.taskIds.push(target.task.id); return; // not clear enough to touch a task, and not worth a question
+      }
+      // the words fit several tasks: that is worth a question. A guess from "the last request" is not.
+      if (target.ambiguous && target.ambiguous.length) {
+        if (target.age === undefined) ask(target.ambiguous[0]);
+        else if (sig.type === 'done' && !sig.obj.length && sig.wordCount <= 8 && target.age <= 3 * 3600e3) ask(target.ambiguous[0]); // a bare "Done" right after a message with several requests
       }
     };
 
@@ -367,7 +392,7 @@
       state.recent.push(rec);
       state.recent = state.recent.slice(-60);
     }
-    if (state.reviews.length > 120) state.reviews.length = 120;
+    let kept = 0; state.reviews = state.reviews.filter(r => r.status === 'open' || ++kept <= 100); // never drop a question you have not answered
     return { counts, created, reviewed, entries };
   }
 
@@ -458,7 +483,8 @@
   const dayKey = ms => Lang.iso(new Date(ms));
   function buildSummary(tasks, state, nowMs) {
     const wa = tasks.filter(isWA);
-    const open = wa.filter(isOpen);
+    const open = wa.filter(isOpen).filter(t => t.forWho !== 'other');
+    const forOthers = wa.filter(isOpen).filter(t => t.forWho === 'other');
     const today = dayKey(nowMs), tomorrow = dayKey(nowMs + 864e5);
     const weekEnd = dayKey(nowMs + 7 * 864e5);
     const prio = t => -PRIO_RANK[t.priority];
@@ -479,7 +505,7 @@
     const completedRecently = wa.filter(t => t.status === 'completed' && t.history.some(h => h.t >= since && /completed|Approved by you/i.test(h.text)));
     const reviews = state.reviews.filter(r => r.status === 'open').length;
     const inProgress = open.filter(t => t.status === 'in_progress');
-    const counts = { open: open.length, pending: open.filter(t => t.status === 'pending').length, inProgress: inProgress.length, awaiting: open.filter(t => t.status === 'awaiting_approval').length, overdue: g.overdue.length, dueToday: g.dueToday.length, dueTomorrow: g.dueTomorrow.length, noDeadline: g.noDeadline.length, newToday: newToday.length, completedRecently: completedRecently.length, review: reviews };
+    const counts = { forOthers: forOthers.length, open: open.length, pending: open.filter(t => t.status === 'pending').length, inProgress: inProgress.length, awaiting: open.filter(t => t.status === 'awaiting_approval').length, overdue: g.overdue.length, dueToday: g.dueToday.length, dueTomorrow: g.dueTomorrow.length, noDeadline: g.noDeadline.length, newToday: newToday.length, completedRecently: completedRecently.length, review: reviews };
     const fmtDay = d => new Date(d + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
     const line = t => `- ${t.title}${t.due ? ` (due ${fmtDay(t.due)})` : ''}${t.priority === 'High' ? ', High priority' : ''}${t.status === 'in_progress' ? ', in progress' : ''}`;
     const sec = (title, arr) => (arr.length ? [`${title} (${arr.length})`, ...arr.map(line), ''] : []);
@@ -487,9 +513,10 @@
       `Tasks from Nienke, ${new Date(nowMs).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}`,
       `${counts.open} open (${counts.inProgress} in progress), ${counts.overdue} overdue, ${counts.dueToday} due today, ${counts.review} waiting for your review`, '',
       ...sec('OVERDUE', g.overdue), ...sec('DUE TODAY', g.dueToday), ...sec('DUE TOMORROW', g.dueTomorrow), ...sec('LATER THIS WEEK', g.thisWeek), ...sec('LATER', g.later), ...sec('NO DEADLINE', g.noDeadline),
+      ...(forOthers.length ? [`FOR ${[...new Set(forOthers.map(t => t.forName || 'someone else'))].join(' / ').toUpperCase()} (${forOthers.length})`, ...forOthers.map(t => `- ${t.title}${t.due ? ` (due ${fmtDay(t.due)})` : ''}`), ''] : []),
       ...(completedRecently.length ? [`Completed in the last 24 hours (${completedRecently.length})`, ...completedRecently.map(t => `- ${t.title}`), ''] : []),
     ];
-    return { date: today, counts, groups: g, inProgress, newToday, completedRecently, text: lines.join('\n').trim() };
+    return { date: today, counts, groups: g, forOthers, inProgress, newToday, completedRecently, text: lines.join('\n').trim() };
   }
   // Once per calendar day: remember the numbers and raise one alert.
   function dailyCheck(state, tasks, nowMs) {
