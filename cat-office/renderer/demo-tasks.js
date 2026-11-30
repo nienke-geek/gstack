@@ -1,7 +1,8 @@
 // Demo data only. Nothing here is real: names and addresses are made up.
 function makeDemoTasks(now) {
   const H = 3600e3, D = 24 * H;
-  const day = n => new Date(now + n * D).toISOString().slice(0, 10);
+  const pad = x => String(x).padStart(2, '0');
+  const day = n => { const d = new Date(now + n * D); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
   const ev = (ago, text) => ({ t: now - ago, text });
   const base = {
     description: '', notes: '', assignee: '', priority: 'Normal', due: '',

@@ -12,7 +12,12 @@
   <nav>
     <button id="tabOffice" class="tab active">Office</button>
     <button id="tabBoard" class="tab">Task board</button>
+    <button id="tabWhiskers" class="tab">Whiskers</button>
   </nav>
+  <div id="bellWrap">
+    <button id="bell" class="btn ghost small" aria-label="Whiskers alerts">Alerts <span id="bellCount" class="badge" hidden>0</span></button>
+    <div id="bellPanel" hidden></div>
+  </div>
   <button id="addBtn" class="btn">+ Hire a cat</button>
 </header>
 <main id="viewOffice">
@@ -22,13 +27,23 @@
     <div id="detail" hidden>
       <h2 id="dName"></h2>
       <p id="dRole"></p>
-      <textarea id="task" rows="3" placeholder="Give this cat a task..."></textarea>
-      <div class="row">
-        <button id="runBtn" class="btn">Start</button>
-        <button id="stopBtn" class="btn ghost">Stop</button>
-        <button id="fireBtn" class="btn ghost">Fire</button>
+      <div id="taskControls">
+        <textarea id="task" rows="3" placeholder="Give this cat a task..."></textarea>
+        <div class="row">
+          <button id="runBtn" class="btn">Start</button>
+          <button id="stopBtn" class="btn ghost">Stop</button>
+          <button id="fireBtn" class="btn ghost">Fire</button>
+        </div>
+        <pre id="log"></pre>
       </div>
-      <pre id="log"></pre>
+      <div id="wBlock" hidden>
+        <p>Whiskers watches Nienke's WhatsApp chat for tasks (demo mode). It never replies or sends anything.</p>
+        <p id="wSummary"></p>
+        <div class="row">
+          <button id="wOpen" class="btn">Open Whiskers</button>
+          <button id="wCheck" class="btn go">Check now</button>
+        </div>
+      </div>
     </div>
   </aside>
 </main>
@@ -40,8 +55,10 @@
     <select id="catFilter"></select>
     <input id="search" type="search" placeholder="Search tasks">
   </div>
+  <div id="reviews" class="reviews" hidden></div>
   <div id="cols" class="cols"></div>
 </section>
+<section id="viewWhiskers" hidden></section>
 <aside id="drawer" hidden></aside>
 <div id="toast" hidden></div>
 <dialog id="hire">
@@ -53,9 +70,13 @@
     <div class="row"><button class="btn" value="ok">Hire</button><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
+<script src="dom.js"></script>
 <script src="demo-tasks.js"></script>
+<script src="demo-whatsapp.js"></script>
+<script src="whiskers-core.js"></script>
 <script src="cats.js"></script>
 <script src="board.js"></script>
+<script src="whiskers-ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

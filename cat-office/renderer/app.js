@@ -15,6 +15,7 @@ async function init() {
   window.cats.onOutput(({ id, text }) => { Board.onOutput(id, text); logs[id] = (logs[id] || '') + text; if (id === selected) renderLog(); });
   window.cats.onDone(({ id, code }) => { Board.onDone(id, code); if (code !== 0) { state[id] = 'idle'; return; } state[id] = 'done'; setTimeout(() => { if (state[id] === 'done') state[id] = 'idle'; }, 4000); });
   await Board.init();
+  await Whiskers.init();
   requestAnimationFrame(loop);
 }
 
@@ -43,6 +44,9 @@ function select(id) {
   selected = id;
   const a = agents.find(x => x.id === id);
   $('empty').hidden = true; $('detail').hidden = false;
+  const monitor = a.kind === 'monitor';
+  $('taskControls').hidden = monitor; $('wBlock').hidden = !monitor;
+  if (monitor) $('wSummary').textContent = Whiskers.summary();
   $('dName').textContent = a.name; $('dRole').textContent = a.role;
   renderLog();
 }
@@ -71,5 +75,8 @@ $('hire').addEventListener('close', async () => {
   $('hName').value = $('hRole').value = $('hPrompt').value = '';
   select(a.id);
 });
+
+$('wOpen').onclick = () => Whiskers.showTab();
+$('wCheck').onclick = () => Whiskers.check('manual');
 
 init();

@@ -20,26 +20,12 @@ const Board = (() => {
   const label = key => (STATUSES.find(s => s.key === key) || {}).label || key;
   const uid = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const get = id => tasks.find(t => t.id === id);
-  const agentOf = t => agents.find(a => a.id === t.assignee);
-  const todayStr = () => new Date().toISOString().slice(0, 10);
-
-  function h(tag, props, ...kids) {
-    const el = document.createElement(tag);
-    for (const [k, v] of Object.entries(props || {})) {
-      if (v == null || v === false) continue;
-      if (k === 'class') el.className = v;
-      else if (k === 'text') el.textContent = v;
-      else if (k === 'style') Object.assign(el.style, v);
-      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-      else if (v === true) el.setAttribute(k, '');
-      else el.setAttribute(k, v);
-    }
-    for (const kid of kids.flat()) {
-      if (kid == null || kid === false) continue;
-      el.append(kid.nodeType ? kid : document.createTextNode(kid));
-    }
-    return el;
-  }
+  const workers = () => agents.filter(a => a.kind !== 'monitor');
+  const agentOf = t => workers().find(a => a.id === t.assignee);
+  const WA = 'WhatsApp \u2013 Nienke';
+  const hasWhiskers = () => typeof Whiskers !== 'undefined';
+  const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const todayStr = () => isoLocal(new Date());
 
   const avCache = {};
   function avatarSrc(color) {
@@ -68,7 +54,7 @@ const Board = (() => {
   function dueInfo(t) {
     if (!t.due) return null;
     const today = todayStr();
-    const tomorrow = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+    const tomorrow = isoLocal(new Date(Date.now() + 864e5));
     let text = t.due === today ? 'Due today' : t.due === tomorrow ? 'Due tomorrow'
       : 'Due ' + new Date(t.due + 'T00:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
     return { text, over: t.due < today && t.status !== 'completed' };
@@ -79,7 +65,7 @@ const Board = (() => {
   function visible() {
     const q = search.trim().toLowerCase();
     return tasks.filter(t =>
-      (filterCat === 'all' || (filterCat === 'none' ? !agentOf(t) : t.assignee === filterCat)) &&
+      (filterCat === 'all' || (filterCat === 'src' ? t.source === WA : filterCat === 'none' ? !agentOf(t) : t.assignee === filterCat)) &&
       (filterCategory === 'all' || t.category === filterCategory) &&
       (!q || (t.title + ' ' + t.description + ' ' + t.notes).toLowerCase().includes(q)));
   }
@@ -88,8 +74,9 @@ const Board = (() => {
     const chips = $el('catChips'); chips.replaceChildren();
     const mk = (key, kids, cls) => h('button', { class: 'chip ' + (cls || '') + (filterCat === key ? ' on' : ''), onclick: () => { filterCat = key; renderFilters(); renderBoard(); } }, kids);
     chips.append(mk('all', 'All cats', 'all'));
-    agents.forEach(a => chips.append(mk(a.id, [avatar(a), a.name])));
+    workers().forEach(a => chips.append(mk(a.id, [avatar(a), a.name])));
     chips.append(mk('none', [avatar(null), 'Unassigned']));
+    chips.append(mk('src', [avatar(agents.find(a => a.kind === 'monitor')), WA]));
     const sel = $el('catFilter'); sel.replaceChildren(
       h('option', { value: 'all', text: 'All categories', selected: filterCategory === 'all' }),
       ...CATEGORIES.map(c => h('option', { value: c, text: c, selected: c === filterCategory })));
@@ -104,12 +91,39 @@ const Board = (() => {
         h('span', { class: 'tag', style: { background: CAT_COLORS[t.category] || '#eee' }, text: t.category }),
         t.priority === 'High' ? h('span', { class: 'prio', text: 'High' }) : null),
       h('div', { class: 'card-title', text: t.title || 'Untitled task' }),
+      t.source ? h('div', { class: 'src', text: t.source }) : null,
       h('div', { class: 'card-bot' },
         h('span', { class: 'who' }, avatar(a), a ? a.name : 'Unassigned'),
         due ? h('span', { class: 'due' + (due.over ? ' over' : ''), text: due.text }) : null));
   }
 
+  function renderReviews() {
+    const box = $el('reviews'); box.replaceChildren();
+    const open = hasWhiskers() ? Whiskers.openReviews() : [];
+    box.hidden = !open.length;
+    if (!open.length) return;
+    const collapsed = box.dataset.collapsed === '1';
+    box.append(h('div', { class: 'rev-head' },
+      h('span', { class: 'rev-title', text: `Needs review (${open.length})` }),
+      h('span', { class: 'rev-sub', text: 'Whiskers was not sure. Nothing here is a task until you say so.' }),
+      h('button', { class: 'btn ghost small', onclick: () => { box.dataset.collapsed = collapsed ? '0' : '1'; renderReviews(); }, text: collapsed ? 'Show' : 'Hide' })));
+    if (collapsed) return;
+    box.append(h('div', { class: 'rev-grid' }, open.map(r => {
+      const sg = r.suggestion;
+      return h('div', { class: 'rev-card', 'data-review': r.id },
+        h('div', { class: 'card-top' }, h('span', { class: 'tag wa', text: WA }), h('span', { class: 'due', text: fmtTime(r.messages[0].at) })),
+        r.messages.map(m => h('blockquote', { class: 'quote', text: m.text })),
+        h('div', { class: 'why', text: 'Why flagged: ' + r.reason }),
+        sg ? h('div', { class: 'sugg' }, h('b', { text: 'If it is a task: ' }), sg.title, sg.due ? ` (due ${sg.due})` : '', sg.priority === 'High' ? ' (High priority)' : '') : null,
+        h('div', { class: 'row', style: { marginTop: '8px', marginBottom: '0' } },
+          h('button', { class: 'btn small go', onclick: () => Whiskers.createFromReview(r.id), text: 'Create task' }),
+          r.similarTo && r.similarTo.taskId ? h('button', { class: 'btn small', onclick: () => Whiskers.mergeReview(r.id), text: 'Add to existing' }) : null,
+          h('button', { class: 'btn small ghost', onclick: () => Whiskers.dismissReview(r.id), text: 'Not a task' })));
+    })));
+  }
+
   function renderBoard() {
+    renderReviews();
     const root = $el('cols'); root.replaceChildren();
     const list = visible();
     for (const s of STATUSES) {
@@ -227,12 +241,23 @@ const Board = (() => {
     }
 
     kids.push(h('div', { class: 'grid2' },
-      field('Assigned to', select([['', 'Unassigned'], ...agents.map(x => [x.id, x.name])], t.assignee, v => {
-        t.assignee = v; const n = agents.find(x => x.id === v); log(t, n ? `Assigned to ${n.name}` : 'Unassigned'); commit(true);
+      field('Assigned to', select([['', 'Unassigned'], ...workers().map(x => [x.id, x.name])], t.assignee, v => {
+        t.assignee = v; const n = workers().find(x => x.id === v); log(t, n ? `Assigned to ${n.name}` : 'Unassigned'); commit(true);
       })),
       field('Category', select(CATEGORIES.map(c => [c, c]), t.category, v => { t.category = v; log(t, 'Category: ' + v); commit(false); })),
       field('Priority', select(PRIORITIES.map(p => [p, p]), t.priority, v => { t.priority = v; log(t, 'Priority: ' + v); commit(false); })),
       field('Due date', h('input', { type: 'date', value: t.due, onchange: e => { t.due = e.target.value; log(t, t.due ? 'Due date: ' + t.due : 'Due date removed'); commit(false); } }))));
+    if (t.source) {
+      const conf = t.detection && t.detection.confidence;
+      kids.push(h('div', { class: 'source' },
+        h('div', { class: 'source-head' }, h('span', { class: 'tag wa', text: t.source }), h('span', { text: 'Detected by Whiskers' })),
+        conf === 'medium' ? h('p', { class: 'warn', text: 'Inferred from indirect wording. Please double-check it.' }) : null,
+        conf === 'confirmed' ? h('p', { class: 'ok', text: 'You confirmed this from Needs review.' }) : null,
+        (t.sourceMessages || []).map(m => h('blockquote', { class: 'quote' }, m.text, h('small', { text: `${fmtTime(m.at)}${m.note ? ' \u00b7 ' + m.note : ''}` }))),
+        t.context ? h('p', { class: 'ctx', text: 'Message just before: \u201c' + t.context + '\u201d' }) : null,
+        t.deadlineText ? h('p', { class: 'ctx', text: 'Deadline wording: \u201c' + t.deadlineText + '\u201d' + (t.due ? '' : ' (not an exact date, so none was set)') }) : null,
+        t.detection && t.detection.reasons.length ? h('p', { class: 'ctx', text: 'Why it was picked up: ' + t.detection.reasons.join('. ') }) : null));
+    }
     if (a) kids.push(h('p', { class: 'hint', style: { margin: '0 0 10px', fontSize: '13px', opacity: '.7' }, text: `${a.name}: ${a.role}` }));
 
     kids.push(h('label', { class: 'check' },
@@ -267,6 +292,15 @@ const Board = (() => {
   }
 
   // ---------- cat events ----------
+  // Called by Whiskers after it changes tasks in the background.
+  function refresh() {
+    save(); renderBoard();
+    const d = $el('drawer');
+    if (!d.contains(document.activeElement)) renderDrawer();
+  }
+  function addTasks(list) { tasks.unshift(...list.filter(t => !tasks.some(x => x.id === t.id))); }
+  function go(id) { show('board'); if (id && get(id)) openTask(id); else { const r = $el('reviews'); if (r && !r.hidden) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }
+
   function onOutput(agentId, text) {
     const t = get(runs[agentId]); if (!t) return;
     t.output += text;
@@ -295,7 +329,8 @@ const Board = (() => {
   // ---------- views ----------
   function show(view) {
     const board = view === 'board';
-    $el('viewOffice').hidden = board; $el('viewBoard').hidden = !board;
+    $el('viewOffice').hidden = board; $el('viewBoard').hidden = !board; $el('viewWhiskers').hidden = true;
+    $el('tabWhiskers').classList.remove('active');
     $el('addBtn').style.display = board ? 'none' : '';
     $el('tabOffice').classList.toggle('active', !board);
     $el('tabBoard').classList.toggle('active', board);
@@ -314,12 +349,12 @@ const Board = (() => {
     reset.onclick = async () => {
       if (!armed) { armed = true; reset.textContent = 'Click again to reset'; timer = setTimeout(() => { armed = false; reset.textContent = 'Reset demo data'; }, 3000); return; }
       clearTimeout(timer); armed = false; reset.textContent = 'Reset demo data';
-      tasks = await window.cats.tasksReset(); closeDrawer(); renderBoard(); toast('Demo data restored.');
+      tasks = await window.cats.tasksReset(); if (hasWhiskers()) await Whiskers.resetState(); closeDrawer(); renderBoard(); toast('Demo data restored.');
     };
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && openId) closeDrawer(); });
     window.addEventListener('beforeunload', () => { clearTimeout(saveTimer); window.cats.tasksSave(tasks); });
     renderFilters();
   }
 
-  return { init, onOutput, onDone };
+  return { init, onOutput, onDone, closeDrawer, getTasks: () => tasks, setTasks: l => { tasks = l; }, refresh, go, show, toast, avatar, workers, render: () => { renderFilters(); renderBoard(); }, save };
 })();

@@ -16,11 +16,17 @@ const DEFAULT_AGENTS = [
   { id: 'a3', name: 'Biscuit', role: 'Proposal and tender helper', color: '#cdb4db',
     prompt: 'You draft clear proposal sections and tender answers. Use bullets and concrete evidence.' },
 ];
+// Whiskers is a monitor, not a worker: it never runs the claude CLI and cannot be assigned tasks.
+const WHISKERS = { id: 'whiskers', name: 'Whiskers', role: 'WhatsApp Task Monitor', color: '#b9fbc0', kind: 'monitor',
+  prompt: 'Read-only monitor for task requests from Nienke. Never replies or sends messages.' };
 
 const storeFile = () => path.join(app.getPath('userData'), 'agents.json');
 function loadAgents() {
-  try { return JSON.parse(fs.readFileSync(storeFile(), 'utf8')); }
-  catch { return DEFAULT_AGENTS; }
+  let list;
+  try { list = JSON.parse(fs.readFileSync(storeFile(), 'utf8')); }
+  catch { list = [...DEFAULT_AGENTS]; }
+  if (!list.some(a => a.id === WHISKERS.id)) list.push({ ...WHISKERS });
+  return list;
 }
 function saveAgents(list) {
   fs.mkdirSync(path.dirname(storeFile()), { recursive: true });
@@ -58,6 +64,7 @@ function runDemo(agent, task) {
 }
 
 function runAgent(agent, task) {
+  if (agent.kind === 'monitor') return { ok: false, error: `${agent.name} is a monitor and does not run tasks.` };
   if (running.has(agent.id)) return { ok: false, error: 'Already working' };
   if (DEMO) { runDemo(agent, task); return { ok: true }; }
   const cwd = path.join(app.getPath('userData'), 'workspaces', agent.id);
@@ -86,6 +93,14 @@ ipcMain.handle('tasks:list', () => {
 });
 ipcMain.handle('tasks:save', (_e, list) => { saveTasks(list); return true; });
 ipcMain.handle('tasks:reset', () => { const t = makeDemoTasks(Date.now()); saveTasks(t); return t; });
+
+const whiskersFile = () => path.join(app.getPath('userData'), 'whiskers.json');
+ipcMain.handle('whiskers:load', () => { try { return JSON.parse(fs.readFileSync(whiskersFile(), 'utf8')); } catch { return null; } });
+ipcMain.handle('whiskers:save', (_e, state) => {
+  fs.mkdirSync(path.dirname(whiskersFile()), { recursive: true });
+  fs.writeFileSync(whiskersFile(), JSON.stringify(state, null, 2));
+  return true;
+});
 
 ipcMain.handle('agents:list', () => loadAgents());
 ipcMain.handle('agents:save', (_e, list) => { saveAgents(list); return true; });

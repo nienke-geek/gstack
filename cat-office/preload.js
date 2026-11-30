@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('cats', {
   tasksList: () => ipcRenderer.invoke('tasks:list'),
   tasksSave: list => ipcRenderer.invoke('tasks:save', list),
   tasksReset: () => ipcRenderer.invoke('tasks:reset'),
+  whiskersLoad: () => ipcRenderer.invoke('whiskers:load'),
+  whiskersSave: state => ipcRenderer.invoke('whiskers:save', state),
   stop: id => ipcRenderer.invoke('agent:stop', id),
   onOutput: cb => ipcRenderer.on('agent:output', (_e, p) => cb(p)),
   onDone: cb => ipcRenderer.on('agent:done', (_e, p) => cb(p)),

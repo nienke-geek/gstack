@@ -74,6 +74,10 @@ function drawCat(ctx, x, y, color, state, t, selected) {
   // status bubbles
   ctx.font = 'bold 20px sans-serif'; ctx.fillStyle = INK;
   if (state === 'idle') ctx.fillText('z', 36, -40 - ((t / 40) % 14));
+  if (state === 'alert') {
+    ctx.beginPath(); ctx.arc(40, -54, 15, 0, Math.PI * 2); outline(ctx, '#ff6b8b');
+    ctx.font = 'bold 20px sans-serif'; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText('!', 40, -47); ctx.textAlign = 'start';
+  }
   if (state === 'done') { ctx.fillStyle = '#ff6b8b'; ctx.fillText('♥', -8, -62 - ((t / 30) % 10)); }
   ctx.restore();
 }
