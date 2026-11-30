@@ -35,7 +35,7 @@ const STUB = () => {
     const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
     p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type() === 'error' && errs.push(m.text()));
     await p.addInitScript(STUB);
-    if (clock) await p.clock.install({ time: Date.now() });
+    if (clock) await p.clock.install({ time: new Date().setHours(8, 0, 0, 0) });
     await p.goto(PAGE); await p.waitForSelector('#office');
     return p;
   };
