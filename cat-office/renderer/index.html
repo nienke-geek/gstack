@@ -2,16 +2,20 @@
 <html>
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
 <title>Cat Office</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
   <h1>Cat Office</h1>
+  <nav>
+    <button id="tabOffice" class="tab active">Office</button>
+    <button id="tabBoard" class="tab">Task board</button>
+  </nav>
   <button id="addBtn" class="btn">+ Hire a cat</button>
 </header>
-<main>
+<main id="viewOffice">
   <canvas id="office" width="800" height="560"></canvas>
   <aside id="panel">
     <div id="empty">Click a cat to give it work.</div>
@@ -28,6 +32,18 @@
     </div>
   </aside>
 </main>
+<section id="viewBoard" hidden>
+  <div class="demo-note"><span>Demo data. Approving only records your decision. Nothing is sent, paid or shared.</span><button id="resetBtn" class="btn ghost small">Reset demo data</button></div>
+  <div class="toolbar">
+    <button id="newTaskBtn" class="btn">+ New task</button>
+    <div id="catChips" class="chips"></div>
+    <select id="catFilter"></select>
+    <input id="search" type="search" placeholder="Search tasks">
+  </div>
+  <div id="cols" class="cols"></div>
+</section>
+<aside id="drawer" hidden></aside>
+<div id="toast" hidden></div>
 <dialog id="hire">
   <form method="dialog">
     <h2>Hire a cat</h2>
@@ -37,7 +53,9 @@
     <div class="row"><button class="btn" value="ok">Hire</button><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
+<script src="demo-tasks.js"></script>
 <script src="cats.js"></script>
+<script src="board.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

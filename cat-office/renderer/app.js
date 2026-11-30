@@ -12,8 +12,9 @@ const slot = i => ({ x: 140 + (i % 4) * 175, y: 160 + Math.floor(i / 4) * 200 })
 async function init() {
   agents = await window.cats.list();
   agents.forEach(a => state[a.id] = 'idle');
-  window.cats.onOutput(({ id, text }) => { logs[id] = (logs[id] || '') + text; if (id === selected) renderLog(); });
-  window.cats.onDone(({ id }) => { state[id] = 'done'; setTimeout(() => { if (state[id] === 'done') state[id] = 'idle'; }, 4000); });
+  window.cats.onOutput(({ id, text }) => { Board.onOutput(id, text); logs[id] = (logs[id] || '') + text; if (id === selected) renderLog(); });
+  window.cats.onDone(({ id, code }) => { Board.onDone(id, code); if (code !== 0) { state[id] = 'idle'; return; } state[id] = 'done'; setTimeout(() => { if (state[id] === 'done') state[id] = 'idle'; }, 4000); });
+  await Board.init();
   requestAnimationFrame(loop);
 }
 
