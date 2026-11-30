@@ -91,12 +91,16 @@
 
   function mergeIntoTask(task, item, msg, now, note) {
     if (!task.sourceMessages) task.sourceMessages = [];
-    if (task.sourceMessages.some(m => m.id === msg.id)) return; // this exact message is already on the task
+    if (task.sourceMessages.some(m => m.id === msg.id)) return {}; // this exact message is already on the task
     task.sourceMessages.push({ id: msg.id, text: msg.text, at: msg.at, note: note || 'Repeated request' });
     task.history.push({ t: now, text: `${SOURCE_LABEL} repeated this request (${fmtShort(msg.at)}). Not added as a new task.` });
     if (item && PRIO_RANK[item.priority] > PRIO_RANK[task.priority]) { task.history.push({ t: now, text: `Priority raised to ${item.priority} (urgent wording in the repeat)` }); task.priority = item.priority; }
     if (item && item.due && !task.due) { task.due = item.due; task.deadlineText = item.deadlineText; task.history.push({ t: now, text: `Deadline added from the repeat: ${item.deadlineText || item.due}` }); }
-    else if (item && item.due && task.due && item.due !== task.due) task.history.push({ t: now, text: `The repeat mentions a different deadline: ${item.deadlineText || item.due}. Check which one is right.` });
+    else if (item && item.due && task.due && item.due !== task.due) {
+      task.history.push({ t: now, text: `The repeat mentions a different deadline: ${item.deadlineText || item.due}. Check which one is right. The task's deadline was not changed.` });
+      return { deadlineConflict: true, newDeadline: item.deadlineText || item.due };
+    }
+    return {};
   }
 
   function buildTask(item, msg, ctx, idx, prevText) {
@@ -306,9 +310,10 @@
         const matchText = item.kind === 'task' ? item.title + ' ' + item.sentence : item.sentence;
         const match = findMatch(matchText, msg.id);
         if (item.kind === 'task' && match && match.rule === 'same' && match.kind === 'open_wa') {
-          mergeIntoTask(match.target, item, msg, ctx.now);
+          const merged = mergeIntoTask(match.target, item, msg, ctx.now);
           rec.taskIds.push(match.target.id); counts.duplicates++;
-          log({ id: entryId, msgId: msg.id, at: msg.at, text: sentenceText, outcome: 'duplicate', taskId: match.target.id, reason: `Same request as "${match.target.title}". Not added again.` });
+          log({ id: entryId, msgId: msg.id, at: msg.at, text: sentenceText, outcome: 'duplicate', taskId: match.target.id, reason: `Same request as "${match.target.title}". Not added again.${merged.deadlineConflict ? ` A different deadline was mentioned (${merged.newDeadline}). The task's deadline was NOT changed.` : ''}` });
+          if (merged.deadlineConflict) notify(state, { kind: 'followup', title: `Different deadline mentioned for "${short(match.target.title, 40)}" (${merged.newDeadline}). Not applied, please check.`, taskId: match.target.id }, ctx.now);
           return;
         }
         if (match && match.rule === 'same' && match.kind === 'open_review') {
