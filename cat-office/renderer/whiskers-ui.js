@@ -76,9 +76,10 @@ const Whiskers = (() => {
   }
 
   function startPreview(text, meta) {
-    pending = { text, meta, dateOrder: S.settings.dateOrder || null, nienkeName: null };
+    pending = { text, meta, dateOrder: S.settings.dateOrder || null, nienkeName: null, windowDays: undefined };
     recompute(true);
   }
+  const windowed = (msgs, last, days) => (days ? msgs.filter(m => m.at >= last - days * 864e5) : msgs);
   function dryRun(messages) {
     const st = JSON.parse(JSON.stringify(S)), tasks = JSON.parse(JSON.stringify(Board.getTasks()));
     const r = Core.processMessages(messages, { state: st, tasks, now: Date.now(), owner: OWNER });
@@ -87,7 +88,16 @@ const Whiskers = (() => {
   function recompute(scroll) {
     const { parsed, result } = Imp.importText(pending.text, { fileName: pending.meta.name, dateOrder: pending.dateOrder, nienkeName: pending.nienkeName });
     pending.parsed = parsed; pending.result = result;
-    pending.dry = result.ok ? dryRun(result.messages) : null;
+    if (result.ok) {
+      // a long export is limited to recent messages by default: a year of old requests would flood the board
+      const spanDays = (result.last - result.first) / 864e5;
+      if (pending.windowDays === undefined) {
+        const enough = d => result.messages.filter(m => m.at >= result.last - d * 864e5).length >= 100;
+        pending.windowDays = S.settings.windowDays !== undefined ? S.settings.windowDays : (spanDays > 45 ? ([30, 90, 180].find(enough) || 0) : 0); // shortest window that still has 100+ messages
+      }
+      pending.messages = windowed(result.messages, result.last, pending.windowDays);
+      pending.dry = dryRun(pending.messages);
+    } else pending.dry = null;
     renderTab();
     if (scroll) { const el = $('preview'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   }
@@ -98,8 +108,9 @@ const Whiskers = (() => {
     const r = pending.result;
     checking = true; setCat('working'); renderTab();
     await sleep(700);
-    const res = Core.processMessages(r.messages, ctx());
-    S.lastImport = { name: pending.meta.name, at: Date.now(), source: pending.meta.source, demoKey: pending.meta.demoKey || '', counts: res.counts, total: r.messages.length, first: r.first, last: r.last };
+    const res = Core.processMessages(pending.messages, ctx());
+    S.lastImport = { name: pending.meta.name, at: Date.now(), source: pending.meta.source, demoKey: pending.meta.demoKey || '', counts: res.counts, total: pending.messages.length, first: r.first, last: r.last };
+    if (pending.windowTouched) S.settings.windowDays = pending.windowDays; // only a choice you made is remembered
     if (r.ambiguousDates) S.settings.dateOrder = r.dateOrder;
     pending = null; checking = false;
     Board.refresh(); dailyTick(true);
@@ -239,11 +250,17 @@ const Whiskers = (() => {
     Board.closeDrawer(); renderTab();
   }
 
-  const OUT = { task: ['Task created', 'ok'], duplicate: ['Duplicate, merged', 'dup'], chat: ['Ordinary chat', 'chat'], review: ['Needs review', 'rev'], followup: ['Follow-up', 'dup'], status: ['Status updated', 'ok'] };
+  const OUT = { own: ["Nienke's own to-do", 'chat'], discussion: ['General discussion', 'chat'], task: ['Task created', 'ok'], duplicate: ['Duplicate, merged', 'dup'], chat: ['Ordinary chat', 'chat'], review: ['Needs review', 'rev'], followup: ['Follow-up', 'dup'], status: ['Status updated', 'ok'] };
   function entryPill(e) {
     if (e.outcome === 'review') {
       const r = findReview(e.reviewId); const st = r ? r.status : 'open';
       return st === 'converted' ? ['Resolved by you', 'ok'] : st === 'merged' ? ['Added to existing task', 'dup'] : st === 'dismissed' ? ['Dismissed', 'chat'] : ['Needs review', 'rev'];
+    }
+    if (e.outcome === 'task' && e.taskId) {
+      const tk = Board.getTasks().find(x => x.id === e.taskId);
+      if (tk && tk.forWho === 'other') return [`Task for ${tk.forName || 'a co-worker'}`, 'dup'];
+      if (tk && tk.forWho === 'both') return ['Task for you and a co-worker', 'ok'];
+      if (tk && tk.forWho === 'shared') return ['Shared task, please check', 'ok'];
     }
     return OUT[e.outcome] || ['', 'chat'];
   }
@@ -261,7 +278,7 @@ const Whiskers = (() => {
         e.outcome === 'duplicate' && e.taskId ? h('button', { class: 'btn small ghost', onclick: () => notADuplicate(e), text: 'Not a duplicate' }) : null,
         e.outcome === 'status' ? h('button', { class: 'btn small ghost', onclick: () => undoStatus(e), text: 'Undo status' }) : null,
         e.outcome === 'chat' && e.removedId ? h('button', { class: 'btn small ghost', onclick: () => restore(e), text: 'Undo, it was a task' }) : null,
-        e.outcome === 'chat' && !e.removedId ? h('button', { class: 'btn small ghost', onclick: () => isATask(e), text: 'It is a task…' }) : null,
+        (e.outcome === 'chat' || e.outcome === 'own' || e.outcome === 'discussion') && !e.removedId ? h('button', { class: 'btn small ghost', onclick: () => isATask(e), text: e.outcome === 'chat' ? 'It is a task…' : 'It is a task for me…' }) : null,
         rv && rv.status === 'open' ? h('button', { class: 'btn small ghost', onclick: () => Board.go(''), text: 'Go to Needs review' }) : null) : null);
   }
 
@@ -284,14 +301,17 @@ const Whiskers = (() => {
         h('button', { class: 'btn ghost small', onclick: cancelPreview, text: 'Close' }));
     }
     const d = pending.dry, c = d.counts;
-    const fresh = r.messages.length - c.alreadySeen;
+    const total = pending.messages.length, fresh = total - c.alreadySeen, ignored = r.messages.length - total;
     return h('div', { id: 'preview', class: 'w-card preview' }, head,
-      h('p', { class: 'meta' }, `${r.format === 'ios' ? 'iPhone' : 'Android'} export, ${plural(r.messages.length, 'message')} from ${when(r.first)} to ${when(r.last)}${m.note ? '. ' + m.note : ''}`),
+      h('p', { class: 'meta' }, `${r.format === 'ios' ? 'iPhone' : 'Android'} export, ${plural(r.messages.length, 'message')} in the file, from ${when(r.first)} to ${when(r.last)}${m.note ? '. ' + m.note : ''}`),
       h('div', { class: 'row', style: { alignItems: 'center' } }, h('b', { text: 'Nienke is:' }),
         h('select', { id: 'pickNienke', onchange: e => { pending.nienkeName = e.target.value; recompute(); } }, r.participants.map(n => h('option', { value: n, selected: n === r.nienke, text: n }))),
         h('span', { class: 'meta', text: `You are ${r.me || 'the other person'}. ${r.counts.nienke} from Nienke, ${r.counts.me} from you${r.counts.attachments ? `, ${plural(r.counts.attachments, 'attachment')} (never read)` : ''}.` })),
+      h('div', { class: 'row', style: { alignItems: 'center' } }, h('b', { text: 'Import:' }),
+        h('select', { id: 'windowSel', onchange: e => { pending.windowDays = +e.target.value; pending.windowTouched = true; recompute(); } }, [[30, 'the last 30 days of the export'], [90, 'the last 90 days'], [180, 'the last 180 days'], [0, 'everything']].map(([v, l]) => h('option', { value: String(v), selected: v === pending.windowDays, text: l }))),
+        ignored ? h('span', { class: 'meta', text: `${plural(ignored, 'older message')} ignored: not read, not stored.` }) : null),
       order, ...r.warnings.map(w => h('p', { class: 'warn', text: w })),
-      h('div', { class: 'stats' }, tile(c.alreadySeen, 'already imported'), tile(fresh, 'new messages'), tile(c.tasks, 'new tasks'), tile(c.statusUpdates, 'status updates'), tile(c.followups + c.duplicates, 'follow-ups / duplicates'), tile(c.reviews, 'to review')),
+      h('div', { class: 'stats' }, tile(c.alreadySeen, 'already imported'), tile(fresh, 'new messages'), tile(c.tasks, 'new tasks'), tile(c.statusUpdates, 'status updates'), tile(c.own + c.discussion, 'skipped: her own / general talk'), tile(c.reviews, 'to review')),
       fresh === 0 ? h('p', { class: 'meta', text: 'Everything in this file was imported before. Nothing would change.' }) : h('p', { class: 'meta', text: 'This is what would happen. Whiskers only reads. Your messages are used to see what is done or in progress, never to make tasks.' }),
       d.entries.length ? h('ul', { class: 'wlog small', style: { maxHeight: '260px' } }, d.entries.slice(0, 25).map(e => entryItem(e, false))) : null,
       h('div', { class: 'row', style: { marginTop: '10px' } },
@@ -306,9 +326,9 @@ const Whiskers = (() => {
     const hist = Object.keys(S.summaries).sort().reverse().slice(0, 5);
     return h('div', { class: 'w-card', id: 'summary' },
       h('h3', { text: 'Daily summary of tasks from Nienke' }),
-      h('div', { class: 'stats' }, tile(c.open, 'open'), tile(c.inProgress, 'in progress'), tile(c.overdue, 'overdue'), tile(c.dueToday, 'due today'), tile(c.dueTomorrow, 'due tomorrow'), tile(c.review, 'to review')),
+      h('div', { class: 'stats' }, tile(c.open, 'open for you'), tile(c.inProgress, 'in progress'), tile(c.overdue, 'overdue'), tile(c.dueToday, 'due today'), tile(c.forOthers, 'for co-workers'), tile(c.review, 'to review')),
       c.open === 0 ? h('p', { class: 'meta', text: 'No open tasks from Nienke. Import a chat export to get started.' }) : null,
-      sec('Overdue', g.overdue, 'over'), sec('Due today', g.dueToday), sec('Due tomorrow', g.dueTomorrow), sec('Later this week', g.thisWeek), sec('Later', g.later), sec('No deadline', g.noDeadline),
+      sec('Overdue', g.overdue, 'over'), sec('Due today', g.dueToday), sec('Due tomorrow', g.dueTomorrow), sec('Later this week', g.thisWeek), sec('Later', g.later), sec('No deadline', g.noDeadline), sec('For ' + (coworkers().join(' / ') || 'co-workers'), sum.forOthers),
       sum.completedRecently.length ? h('p', { class: 'meta', text: `Completed in the last 24 hours: ${sum.completedRecently.map(t => t.title).join(', ')}` }) : null,
       h('div', { class: 'row', style: { marginTop: '8px' } },
         h('button', { class: 'btn small', onclick: async () => { try { await navigator.clipboard.writeText(sum.text); Board.toast('Summary copied. Nothing was sent anywhere.'); } catch { Board.toast('Could not copy. Select the text instead.'); } }, text: 'Copy as text' }),
@@ -361,7 +381,7 @@ const Whiskers = (() => {
     const root = $('viewWhiskers'); if (!root || !S) return;
     const a = agent();
     const keep = $('tryInput') ? $('tryInput').value : tryText; tryText = keep;
-    root.replaceChildren(
+    root.replaceChildren(...[
       h('div', { class: 'w-hero' },
         h('img', { class: 'av big', src: a ? Board.avatar(a).src : '', alt: 'Whiskers' }),
         h('div', {}, h('h2', { text: 'Whiskers, WhatsApp Task Monitor' }),
@@ -375,7 +395,11 @@ const Whiskers = (() => {
             h('li', { text: 'Nienke’s messages can become tasks. Your own messages are only used to see what is done or in progress' }),
             h('li', { text: 'No connection to WhatsApp. It cannot reply or send anything' }),
             h('li', { text: 'Unclear messages wait in Needs review until you decide' }),
-            h('li', { text: 'Stored only on this computer. Delete it any time with Start over below' })))),
+            h('li', { text: 'Stored only on this computer. Delete it any time with Start over below' })),
+          h('h3', { style: { marginTop: '12px' }, text: 'Co-workers' }),
+          h('p', { class: 'meta', text: 'Whiskers uses these names to tell your tasks from theirs. Applies to the next import.' }),
+          h('div', { class: 'chips' }, S.settings.coworkers.map(n => h('span', { class: 'chip on cw' }, n, h('button', { class: 'x small', 'aria-label': 'Remove ' + n, onclick: () => removeCoworker(n), text: 'x' })))),
+          h('div', { class: 'row', style: { marginTop: '6px' } }, h('input', { id: 'cwInput', placeholder: 'Add a co-worker name', onkeydown: e => { if (e.key === 'Enter') addCoworker(e.target.value); } }), h('button', { id: 'cwAdd', class: 'btn small', onclick: () => addCoworker($('cwInput').value), text: 'Add' })))),
       renderPreview(),
       renderSummary(),
       h('div', { class: 'w-grid' },
@@ -385,7 +409,7 @@ const Whiskers = (() => {
         renderLearned()),
       h('div', { class: 'row', style: { marginTop: '12px' } },
         twoStep('startover', S.settings.demoMode ? 'Replay demo' : 'Start over', 'Click again: removes Whiskers tasks', () => startOver(true)),
-        h('span', { class: 'meta', text: 'Removes the tasks Whiskers made, everything it remembers, and goes back to demo mode.' })));
+        h('span', { class: 'meta', text: 'Removes the tasks Whiskers made, everything it remembers, and goes back to demo mode.' }))].filter(Boolean)); // no preview open: nothing, not the word "null"
     if (document.activeElement === document.body && keep && $('tryInput') && tryOut) { /* keep typed text only */ }
   }
 
@@ -396,7 +420,10 @@ const Whiskers = (() => {
     const w = $('wSummary'); if (w) w.textContent = summary();
     if (typeof Board !== 'undefined' && Board.render) Board.render();
   }
+  const coworkers = () => (S ? S.settings.coworkers.slice() : ['John']);
+  function addCoworker(name) { name = (name || '').trim(); if (!name || S.settings.coworkers.some(n => n.toLowerCase() === name.toLowerCase())) return; S.settings.coworkers.push(name); persist(); renderAll(); Board.toast(`${name} added. It applies to the next import.`); }
+  function removeCoworker(name) { S.settings.coworkers = S.settings.coworkers.filter(n => n !== name); persist(); renderAll(); }
   const summary = () => `${plural(openReviews().length, 'item')} waiting in Needs review. ${plural(unread(), 'unread alert')}.`;
 
-  return { init, openReviews, createFromReview, mergeReview, dismissReview, applyStatusReview, resetState, showTab, summary, unread: () => (S ? unread() : 0), check: () => showTab() };
+  return { coworkers, addCoworker, removeCoworker, init, openReviews, createFromReview, mergeReview, dismissReview, applyStatusReview, resetState, showTab, summary, unread: () => (S ? unread() : 0), check: () => showTab() };
 })();

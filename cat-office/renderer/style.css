@@ -158,3 +158,8 @@ dialog.teach::backdrop { background:rgba(0,0,0,.5); }
 .upd { margin-top:6px; }
 .rev-card.status { border-color:#2d7a46; }
 #tryInput { flex:1; margin:0; }
+
+/* who is it for */
+.forwho { display:inline-block; font-size:12px; font-weight:bold; border:2px solid var(--ink); border-radius:999px; padding:0 9px; margin:0 0 6px; }
+.forwho.other { background:#bde0fe; } .forwho.both { background:#ffd6a5; } .forwho.shared { background:#e9edc9; }
+.chip.cw { padding:3px 8px 3px 12px; cursor:default; } .x.small { width:22px; height:22px; font-size:12px; margin-left:4px; line-height:1; padding:0; }

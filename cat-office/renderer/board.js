@@ -24,6 +24,8 @@ const Board = (() => {
   const agentOf = t => workers().find(a => a.id === t.assignee);
   const WA = 'WhatsApp \u2013 Nienke';
   const hasWhiskers = () => typeof Whiskers !== 'undefined';
+  const coworkers = () => (hasWhiskers() && Whiskers.coworkers ? Whiskers.coworkers() : ['John']);
+  const forLabel = t => t.forWho === 'other' ? `For ${t.forName || 'a co-worker'}` : t.forWho === 'both' ? (coworkers().length === 1 ? `You and ${coworkers()[0]}` : 'You and a co-worker') : t.forWho === 'shared' ? 'Shared with Nienke' : '';
   const isoLocal = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const todayStr = () => isoLocal(new Date());
 
@@ -65,7 +67,7 @@ const Board = (() => {
   function visible() {
     const q = search.trim().toLowerCase();
     return tasks.filter(t =>
-      (filterCat === 'all' || (filterCat === 'src' ? t.source === WA : filterCat === 'none' ? !agentOf(t) : t.assignee === filterCat)) &&
+      (filterCat === 'all' || (filterCat === 'other' ? t.forWho === 'other' : filterCat === 'src' ? t.source === WA : filterCat === 'none' ? !agentOf(t) : t.assignee === filterCat)) &&
       (filterCategory === 'all' || t.category === filterCategory) &&
       (!q || (t.title + ' ' + t.description + ' ' + t.notes).toLowerCase().includes(q)));
   }
@@ -77,6 +79,7 @@ const Board = (() => {
     workers().forEach(a => chips.append(mk(a.id, [avatar(a), a.name])));
     chips.append(mk('none', [avatar(null), 'Unassigned']));
     chips.append(mk('src', [avatar(agents.find(a => a.kind === 'monitor')), WA]));
+    chips.append(mk('other', [avatar(null), 'For ' + (coworkers().join(' / ') || 'co-workers')]));
     const sel = $el('catFilter'); sel.replaceChildren(
       h('option', { value: 'all', text: 'All categories', selected: filterCategory === 'all' }),
       ...CATEGORIES.map(c => h('option', { value: c, text: c, selected: c === filterCategory })));
@@ -92,6 +95,7 @@ const Board = (() => {
         t.priority === 'High' ? h('span', { class: 'prio', text: 'High' }) : null),
       h('div', { class: 'card-title', text: t.title || 'Untitled task' }),
       t.source ? h('div', { class: 'src', text: t.source + (t.sourceMessages && t.sourceMessages[0] ? ' \u00b7 ' + fmtTime(t.sourceMessages[0].at) : '') }) : null,
+      forLabel(t) ? h('div', { class: 'forwho ' + t.forWho, text: forLabel(t) }) : null,
       h('div', { class: 'card-bot' },
         h('span', { class: 'who' }, avatar(a), a ? a.name : 'Unassigned'),
         due ? h('span', { class: 'due' + (due.over ? ' over' : ''), text: due.text }) : null));
@@ -259,6 +263,13 @@ const Board = (() => {
       field('Category', select(CATEGORIES.map(c => [c, c]), t.category, v => { t.category = v; log(t, 'Category: ' + v); commit(false); })),
       field('Priority', select(PRIORITIES.map(p => [p, p]), t.priority, v => { t.priority = v; log(t, 'Priority: ' + v); commit(false); })),
       field('Due date', h('input', { type: 'date', value: t.due, onchange: e => { t.due = e.target.value; log(t, t.due ? 'Due date: ' + t.due : 'Due date removed'); commit(false); } }))));
+    if (t.source) {
+      const cur = t.forWho === 'other' ? 'other:' + (t.forName || '') : (t.forWho || 'me');
+      kids.push(field('This task is for', select([['me', 'Me'], ...coworkers().map(n => ['other:' + n, n]), ['both', 'You and a co-worker'], ['shared', 'Shared with Nienke']], cur, v => {
+        if (v.startsWith('other:')) { t.forWho = 'other'; t.forName = v.slice(6); } else { t.forWho = v; t.forName = ''; }
+        log(t, 'This task is now marked: ' + (forLabel(t) || 'for me')); commit(true);
+      })));
+    }
     if (t.source) {
       const conf = t.detection && t.detection.confidence;
       kids.push(h('div', { class: 'source' },

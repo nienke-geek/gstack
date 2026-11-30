@@ -26,7 +26,10 @@ What it does
 - Uses earlier messages for context ("can you look at it?" after "I finished the Q3 report"), follow-ups and short continuations.
 - Reads your own replies in the chat to see what is done or in progress ("Sent it", "ik ben ermee bezig").
 - Unclear messages go to Needs review. Nothing unclear becomes a task on its own.
-- Daily summary of open tasks from Nienke.
+- Tells apart tasks for you, for a co-worker (for example John), for both of you, shared ("we", "let's"), Nienke's own to-dos, and general discussion. Only real requests become tasks. Her own plans and general talk are logged and can be corrected with one click.
+- Long exports: by default only recent messages are imported (the shortest of 30, 90 or 180 days that has at least 100 messages). Older messages are ignored, not read and not stored. You can choose "everything".
+- Status from your replies is applied only when the reply names the task, or is a very short "Done" right after a single request. Anything less certain is ignored or asked.
+- Daily summary of open tasks from Nienke, with co-workers' tasks listed separately.
 - You can correct it ("Not a task", "It is a task", "Not a duplicate", "Undo status"). It remembers, and you can see and forget what it learned.
 
 Privacy
