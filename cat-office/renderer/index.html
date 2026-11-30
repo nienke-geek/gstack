@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Cat Office</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Cat Office</h1>
+  <button id="addBtn" class="btn">+ Hire a cat</button>
+</header>
+<main>
+  <canvas id="office" width="800" height="560"></canvas>
+  <aside id="panel">
+    <div id="empty">Click a cat to give it work.</div>
+    <div id="detail" hidden>
+      <h2 id="dName"></h2>
+      <p id="dRole"></p>
+      <textarea id="task" rows="3" placeholder="Give this cat a task..."></textarea>
+      <div class="row">
+        <button id="runBtn" class="btn">Start</button>
+        <button id="stopBtn" class="btn ghost">Stop</button>
+        <button id="fireBtn" class="btn ghost">Fire</button>
+      </div>
+      <pre id="log"></pre>
+    </div>
+  </aside>
+</main>
+<dialog id="hire">
+  <form method="dialog">
+    <h2>Hire a cat</h2>
+    <input id="hName" placeholder="Name" required>
+    <input id="hRole" placeholder="Role, e.g. Travel agency follow-ups" required>
+    <textarea id="hPrompt" rows="3" placeholder="Instructions (tone, rules)"></textarea>
+    <div class="row"><button class="btn" value="ok">Hire</button><button class="btn ghost" value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+<script src="cats.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

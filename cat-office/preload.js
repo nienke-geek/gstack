@@ -1,0 +1,9 @@
+const { contextBridge, ipcRenderer } = require('electron');
+contextBridge.exposeInMainWorld('cats', {
+  list: () => ipcRenderer.invoke('agents:list'),
+  save: list => ipcRenderer.invoke('agents:save', list),
+  run: (agent, task) => ipcRenderer.invoke('agent:run', { agent, task }),
+  stop: id => ipcRenderer.invoke('agent:stop', id),
+  onOutput: cb => ipcRenderer.on('agent:output', (_e, p) => cb(p)),
+  onDone: cb => ipcRenderer.on('agent:done', (_e, p) => cb(p)),
+});

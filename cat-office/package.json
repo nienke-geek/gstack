@@ -1,0 +1,14 @@
+{
+  "name": "cat-office",
+  "version": "0.1.0",
+  "description": "A cozy cartoon cat office where each cat is an AI agent",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "start:demo": "CAT_DEMO=1 electron ."
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "electron": "^33.2.0"
+  }
+}
