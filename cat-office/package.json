@@ -6,7 +6,8 @@
   "scripts": {
     "start": "electron .",
     "start:demo": "CAT_DEMO=1 electron .",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:e2e": "node test/e2e/run.js"
   },
   "license": "MIT",
   "devDependencies": {
