@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { makeDemoTasks } = require('./renderer/demo-tasks.js');
 
 const DEMO = process.env.CAT_DEMO === '1';
 let win;
@@ -31,13 +32,29 @@ function send(channel, payload) {
 }
 
 function runDemo(agent, task) {
-  const lines = [`[demo] ${agent.name} is thinking about: ${task}`, '...purring...', 'Here is a draft:', `Hi there, following up on "${task}". Happy to help with next steps.`];
+  const pick = re => (task.match(re) || [])[1] || '';
+  const title = pick(/^Task: (.*)$/m) || task.slice(0, 60);
+  const category = pick(/^Category: (.*)$/m);
+  const actions = {
+    'Follow-ups': 'Send this message to the contact',
+    'Invoices & receipts': 'File the documents and send the message to the client',
+    'Documents': 'Move and rename the files in your Drive',
+    'Research': 'Email you the summary',
+    'Content': 'Schedule the post on LinkedIn',
+  };
+  const lines = [
+    `${agent.name} is on it: ${title}\n\n`,
+    'Reading the details and notes...\n',
+    `Here is my draft for "${title}". This is demo output, so the text is a placeholder.\n\n`,
+    '1. Step one done\n2. Step two done\n3. Ready for your review\n\n',
+    `PROPOSED ACTION: ${actions[category] || 'Share the result with the recipient'}\n`,
+  ];
   let i = 0;
   const t = setInterval(() => {
-    if (i < lines.length) send('agent:output', { id: agent.id, text: lines[i++] + '\n' });
+    if (i < lines.length) send('agent:output', { id: agent.id, text: lines[i++] });
     else { clearInterval(t); running.delete(agent.id); send('agent:done', { id: agent.id, code: 0 }); }
-  }, 700);
-  running.set(agent.id, { kill: () => clearInterval(t) });
+  }, 600);
+  running.set(agent.id, { kill: () => { clearInterval(t); running.delete(agent.id); send('agent:done', { id: agent.id, code: null }); } });
 }
 
 function runAgent(agent, task) {
@@ -57,6 +74,18 @@ function runAgent(agent, task) {
   child.on('close', code => { running.delete(agent.id); send('agent:done', { id: agent.id, code }); });
   return { ok: true };
 }
+
+const tasksFile = () => path.join(app.getPath('userData'), 'tasks.json');
+function saveTasks(list) {
+  fs.mkdirSync(path.dirname(tasksFile()), { recursive: true });
+  fs.writeFileSync(tasksFile(), JSON.stringify(list, null, 2));
+}
+ipcMain.handle('tasks:list', () => {
+  try { return JSON.parse(fs.readFileSync(tasksFile(), 'utf8')); }
+  catch { const t = makeDemoTasks(Date.now()); saveTasks(t); return t; }
+});
+ipcMain.handle('tasks:save', (_e, list) => { saveTasks(list); return true; });
+ipcMain.handle('tasks:reset', () => { const t = makeDemoTasks(Date.now()); saveTasks(t); return t; });
 
 ipcMain.handle('agents:list', () => loadAgents());
 ipcMain.handle('agents:save', (_e, list) => { saveAgents(list); return true; });
