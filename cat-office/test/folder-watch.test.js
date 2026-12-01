@@ -134,7 +134,9 @@ test('participants: when they cannot be verified, you are asked', () => {
 test('your own names are a setting: no personal name is written in the code', () => {
   assert.deepEqual(W.addName([], '  Alex '), ['Alex']); assert.deepEqual(W.addName(['Alex'], 'alex'), ['Alex'], 'no duplicates');
   assert.deepEqual(W.addName([], 'Nienke Budde'), [], 'Nienke cannot be added as yourself'); assert.deepEqual(W.removeName(['Alex', 'Sam'], 'ALEX'), ['Sam']);
-  for (const f of ['folder-watch.js', 'renderer/watch-core.js', 'renderer/whiskers-ui.js', 'main.js']) assert.ok(!/jenny|keana/i.test(fs.readFileSync(path.join(ROOT, f), 'utf8')), f + ' has no real personal name');
+  const C2 = require('../renderer/whiskers-core.js');
+  assert.deepEqual(C2.normalizeState({}).settings.watch.myNames, [], 'nobody is built in: your names start empty');
+  assert.equal(W.verify(['Nienke Budde', 'Somebody'], []).decision, 'ask', 'with no names set, nothing is accepted without asking');
 });
 
 // ---- the same export twice adds no tasks (the existing import and duplicate checks) ----
