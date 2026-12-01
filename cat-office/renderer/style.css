@@ -86,6 +86,8 @@ label.f { display:block; font-size:12px; font-weight:bold; text-transform:upperc
 #viewMichael .mrow .mt { font-weight:bold; cursor:pointer; text-decoration:underline; } #viewMichael .mrow .mtags { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0; font-size:12px; }
 #viewMichael .mrow .mwhy { font-size:13px; margin:6px 0; } #viewMichael .mrow .over { color:#b00020; font-weight:bold; } #viewMichael .mrow .done { font-weight:bold; color:#2d7a46; font-size:13px; }
 #viewMichael .mrow .mctl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.wfile { background:#fff; border:3px solid var(--ink); border-radius:12px; padding:8px 12px; margin:8px 0; } .wfile.ask { background:#fff3bf; } .wfile.bad { background:#ffd9d9; } .wfile.ready { background:#e9fff0; }
+.wfile p { margin:4px 0; }
 .rec { background:#fff8e1; border:3px solid var(--ink); border-radius:14px; padding:10px 12px; margin:0 0 12px; }
 .rec .row { margin:6px 0; align-items:center; }
 .rec .fname { font-weight:bold; font-size:14px; word-break:break-all; }

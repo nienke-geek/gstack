@@ -1,7 +1,7 @@
 // Whiskers UI: chat export import (with preview), daily summary, corrections, alerts.
 // Whiskers only reads a chat export file you choose. It has no way to send or reply to anything.
 const Whiskers = (() => {
-  const Core = WhiskersCore, Imp = ChatImport, Lang = WhiskersLang;
+  const Core = WhiskersCore, Imp = ChatImport, Lang = WhiskersLang, Watch = WatchCore;
   const ID = 'whiskers';
   const OWNER = Core.DEFAULT_OWNER;
   const DEMO_FILES = {
@@ -39,6 +39,9 @@ const Whiskers = (() => {
   async function init() {
     S = Core.normalizeState(await window.cats.whiskersLoad());
     lastFile = await window.cats.importLast();
+    window.cats.onWatchFound(item => onFound(item));
+    window.cats.onWatchState(st => { watchSt = st; if ($('viewWhiskers') && !$('viewWhiskers').hidden && !pending) renderTab(); });
+    watchSt = await window.cats.watchStatus(); ingest(watchSt.pending);
     $('tabWhiskers').onclick = () => showTab();
     $('bell').onclick = e => { e.stopPropagation(); const p = $('bellPanel'); p.hidden = !p.hidden; renderBell(); };
     document.addEventListener('click', e => { const p = $('bellPanel'); if (!p.hidden && !p.contains(e.target)) p.hidden = true; });
@@ -121,7 +124,7 @@ const Whiskers = (() => {
 
   async function confirmImport() {
     if (!pending || !pending.result || !pending.result.ok) return;
-    const r = pending.result;
+    const r = pending.result, folderHash = pending.meta.hash, folderName = pending.meta.name;
     checking = true; setCat('working'); renderTab();
     await sleep(700);
     const res = Core.processMessages(pending.messages, ctx());
@@ -129,6 +132,7 @@ const Whiskers = (() => {
     if (pending.windowTouched) S.settings.windowDays = pending.windowDays; // only a choice you made is remembered
     if (r.ambiguousDates) S.settings.dateOrder = r.dateOrder;
     pending = null; checking = false;
+    if (folderHash) { wlog('imported', `Imported an export from your folder: ${plural(res.counts.tasks, 'new task')}, ${res.counts.reviews} to review.`, folderName); inbox = inbox.filter(i => i.hash !== folderHash); window.cats.watchResolve(folderHash, 'imported'); }
     Board.refresh(); const fu = refreshFollowUps(); dailyTick(true); res.counts.flagged = fu.flagged;
     await persist(); applyAlert(); renderAll();
     announce(res.counts);
@@ -145,18 +149,123 @@ const Whiskers = (() => {
     Board.toast(parts.length ? 'Imported: ' + parts.join(', ') + '.' : c.alreadySeen ? `Nothing new. All ${plural(c.alreadySeen, 'message')} were imported before.` : 'Imported. No tasks found, only ordinary chat.');
   }
 
+  // ---------- optional: watch an export folder (read-only) ----------
+  // The folder path lives only in the main process. Whiskers only reads files there. A found export goes to the list below for
+  // you to check: nothing is imported until you press Import in the usual preview. Names of files are shown but not kept.
+  let watchSt = { path: '', enabled: false, paused: false, running: false, error: '', older: 0, lastCheck: 0 };
+  let inbox = [];
+  const recentNames = {};
+  const WCFG = () => S.settings.watch;
+  function wlog(outcome, text, name) { const a = WCFG().activity; const at = Date.now(); a.unshift({ at, outcome, text, name: outcome === 'imported' ? (name || '') : '' }); if (name) recentNames[at] = name; a.length = Math.min(a.length, 20); persist(); }
+  function ingest(items) { (items || []).forEach(onFound); }
+  function onFound(item) {
+    if (!S || S.settings.demoMode || inbox.some(i => i.hash === item.hash)) return;
+    if (item.error) return addInbox({ hash: item.hash, name: item.name, at: item.at, state: 'error', error: item.error });
+    const parsed = Imp.parseExport(item.text, { dateOrder: S.settings.dateOrder || undefined });
+    const v = parsed.messages.length ? Watch.verify(parsed.participants.map(p => p.name), WCFG().myNames) : Watch.verify([], []);
+    if (v.decision === 'reject') {
+      wlog('rejected', v.reason, item.name); window.cats.watchResolve(item.hash, 'rejected');
+      Board.toast(`Ignored ${item.name}: ${v.reason}`); return renderAll();
+    }
+    addInbox({ hash: item.hash, name: item.name, at: item.at, text: item.text, note: item.note, verdict: v, state: v.decision === 'accept' ? 'ready' : 'ask', count: parsed.messages.length, first: parsed.messages[0].at, last: parsed.messages[parsed.messages.length - 1].at });
+  }
+  function addInbox(entry) {
+    inbox.unshift(entry);
+    const title = entry.state === 'ask' ? `Please confirm an export from your folder: ${entry.name}` : entry.state === 'error' ? `Could not read ${entry.name} from your folder` : `New export found in your folder: ${entry.name}`;
+    Core.notify(S, { kind: 'export', title }, Date.now()); persist(); applyAlert(); renderAll(); Board.toast(title);
+  }
+  function previewInbox(hash) {
+    const i = inbox.find(x => x.hash === hash); if (!i) return;
+    if (pending) return Board.toast('Finish or close the preview that is open first.');
+    startPreview(i.text, { name: i.name, source: 'folder', note: i.note, hash });
+  }
+  function confirmInbox(hash, remember) {
+    const i = inbox.find(x => x.hash === hash); if (!i) return;
+    if (remember && i.verdict.other) WCFG().myNames = Watch.addName(WCFG().myNames, i.verdict.other);
+    i.state = 'ready'; i.verdict = { ...i.verdict, decision: 'accept', confirmed: true, reason: 'You confirmed that this is your one-to-one chat with Nienke.' };
+    wlog('confirmed', 'You confirmed an export whose participants could not be verified.', i.name); persist(); renderAll();
+  }
+  function dismissInbox(hash, text) {
+    const i = inbox.find(x => x.hash === hash); if (!i) return;
+    inbox = inbox.filter(x => x.hash !== hash); wlog('dismissed', text || 'You ignored an export from the folder.', i.name);
+    window.cats.watchResolve(hash, 'dismissed'); renderAll();
+  }
+  async function chooseFolder() {
+    const r = await window.cats.watchChoose();
+    if (!r || r.canceled) return; if (r.error) return Board.toast(r.error);
+    watchSt = r; renderTab(); Board.toast('Watching that folder. Whiskers only reads it.');
+  }
+  async function watchAction(action) {
+    const r = await window.cats.watchSet(action);
+    if (r.error) return Board.toast(r.error);
+    watchSt = r; if (action === 'off' || action === 'forget') inbox = [];
+    ingest(r.pending); renderAll();
+    Board.toast({ pause: 'Paused. Nothing is checked until you resume.', resume: 'Watching again.', off: 'Folder watching is off.', on: 'Watching again.', forget: 'Folder forgotten.', scan: 'Checked the folder.' }[action] || '');
+  }
+  const addMyName = name => { WCFG().myNames = Watch.addName(WCFG().myNames, name); persist(); renderTab(); };
+  const removeMyName = name => { WCFG().myNames = Watch.removeName(WCFG().myNames, name); persist(); renderTab(); };
+  function inboxItem(i) {
+    const span = i.first ? `${plural(i.count, 'message')}, ${Core.fmtShort(i.first)} to ${Core.fmtShort(i.last)}` : '';
+    if (i.state === 'error') return h('div', { class: 'wfile bad', 'data-hash': i.hash }, h('b', { text: i.name }), h('p', { class: 'meta', text: i.error }),
+      h('div', { class: 'row', style: { marginBottom: 0 } }, h('button', { class: 'btn small ghost wdismiss', onclick: () => dismissInbox(i.hash, 'You dismissed a file that could not be read.'), text: 'Dismiss' })));
+    if (i.state === 'ask') {
+      const box = h('input', { type: 'checkbox', checked: !!i.verdict.other });
+      return h('div', { class: 'wfile ask', 'data-hash': i.hash }, h('b', { text: i.name }), h('p', { class: 'meta', text: span }),
+        h('p', { class: 'warn', text: i.verdict.reason }), h('p', { class: 'meta', text: 'People in this chat: ' + i.verdict.names.join(', ') + '. Nothing is processed until you confirm.' }),
+        i.verdict.other ? h('label', { class: 'check' }, box, `Remember \u201c${i.verdict.other}\u201d as my name in exports`) : null,
+        h('div', { class: 'row', style: { marginBottom: 0 } }, h('button', { class: 'btn small go wconfirm', onclick: () => confirmInbox(i.hash, box.checked), text: 'Yes, this is my chat with Nienke' }),
+          h('button', { class: 'btn small ghost wdismiss', onclick: () => dismissInbox(i.hash), text: 'No, ignore it' })));
+    }
+    return h('div', { class: 'wfile ready', 'data-hash': i.hash }, h('b', { text: i.name }), h('p', { class: 'meta', text: span }), h('p', { class: 'ok', text: i.verdict.reason }),
+      h('div', { class: 'row', style: { marginBottom: 0 } }, h('button', { class: 'btn small go wpreview', onclick: () => previewInbox(i.hash), text: 'Preview and import' }),
+        h('button', { class: 'btn small ghost wdismiss', onclick: () => dismissInbox(i.hash), text: 'Ignore' })));
+  }
+  function renderWatchCard() {
+    const demo = S.settings.demoMode, st = watchSt, my = WCFG().myNames;
+    const label = !st.path ? 'No folder chosen' : !st.enabled ? 'Off' : st.error ? 'Problem' : st.paused ? 'Paused' : 'Watching';
+    const tone = label === 'Watching' ? '#b7e4c7' : label === 'Paused' ? '#ffd166' : label === 'Problem' ? '#ffd9d9' : '#e9e4f0';
+    const act = WCFG().activity.slice(0, 6);
+    return h('div', { class: 'w-card', id: 'watchCard' },
+      h('h3', { text: 'Watch an export folder (optional)' }),
+      h('p', { class: 'meta', text: 'Save your WhatsApp exports in one folder. While Cat Office is open, Whiskers checks it every few seconds and tells you about new .zip and .txt exports. It only reads the files. It never changes, moves or deletes them, and nothing is imported until you press Import in the preview.' }),
+      demo ? h('p', { class: 'warn', text: 'Folder watching is for real exports. Switch to your real export first.' }) : null,
+      h('label', { class: 'f', text: 'Your name in WhatsApp exports' }),
+      h('p', { class: 'meta', text: 'Only your one-to-one chat with Nienke is accepted. Type your name the way it appears in your export files, so Whiskers can check it. Anything else is ignored or needs your confirmation.' }),
+      h('div', { class: 'chips' }, my.map(n => h('span', { class: 'chip on cw' }, n, h('button', { class: 'x small', 'aria-label': 'Remove ' + n, onclick: () => removeMyName(n), text: 'x' })))),
+      h('div', { class: 'row', style: { marginTop: '6px' } }, h('input', { id: 'wmInput', placeholder: 'Your name', onkeydown: e => { if (e.key === 'Enter') addMyName(e.target.value); } }), h('button', { id: 'wmAdd', class: 'btn small', onclick: () => addMyName($('wmInput').value), text: 'Add' })),
+      my.length ? null : h('p', { class: 'warn', text: 'No name set yet, so every export will ask you to confirm first.' }),
+      h('div', { class: 'row', style: { alignItems: 'center', marginTop: '10px' } }, h('span', { id: 'watchState', class: 'pill', style: { background: tone }, text: label }),
+        st.path ? h('span', { id: 'watchPath', class: 'meta', style: { wordBreak: 'break-all' }, text: st.path }) : null),
+      st.error && st.enabled ? h('p', { class: 'warn', text: st.error }) : null,
+      h('div', { class: 'row' },
+        !st.path ? h('button', { id: 'watchChoose', class: 'btn go', disabled: demo, onclick: chooseFolder, text: 'Choose folder\u2026' }) : null,
+        st.path && st.enabled && !st.paused ? h('button', { id: 'watchPause', class: 'btn small', onclick: () => watchAction('pause'), text: 'Pause' }) : null,
+        st.path && st.enabled && st.paused ? h('button', { id: 'watchResume', class: 'btn small go', onclick: () => watchAction('resume'), text: 'Resume' }) : null,
+        st.path && st.enabled ? h('button', { id: 'watchScan', class: 'btn small ghost', onclick: () => watchAction('scan'), text: 'Check folder now' }) : null,
+        st.path && st.enabled ? h('button', { id: 'watchOff', class: 'btn small ghost', onclick: () => watchAction('off'), text: 'Turn off' }) : null,
+        st.path && !st.enabled ? h('button', { id: 'watchOn', class: 'btn small go', disabled: demo, onclick: () => watchAction('on'), text: 'Turn on' }) : null,
+        st.path ? h('button', { id: 'watchChange', class: 'btn small ghost', disabled: demo, onclick: chooseFolder, text: 'Change folder\u2026' }) : null,
+        st.path ? twoStep('wforget', 'Forget folder', 'Click again to forget it', () => watchAction('forget')) : null),
+      st.path && st.enabled && st.older ? h('p', { class: 'meta', text: `${plural(st.older, 'older file')} in the folder ${st.older === 1 ? 'was' : 'were'} already there before watching began, so ${st.older === 1 ? 'it was' : 'they were'} not opened. Press \u201cCheck folder now\u201d to look at ${st.older === 1 ? 'it' : 'them'}.` }) : null,
+      inbox.length ? h('div', { id: 'watchInbox' }, h('h3', { style: { marginTop: '10px' }, text: `Found in your folder (${inbox.length})` }), inbox.map(inboxItem)) : null,
+      act.length ? h('div', {}, h('h3', { style: { marginTop: '10px' }, text: 'Recent folder activity' }), h('ul', { id: 'watchLog', class: 'plain' }, act.map(a => h('li', { text: `${ago(a.at)}: ${(a.name || recentNames[a.at]) ? (a.name || recentNames[a.at]) + ' \u2013 ' : ''}${a.text}` })))) : null);
+  }
+
   // ---------- demo mode / starting over ----------
   async function startOver(toDemo) {
     Board.setTasks(Board.getTasks().filter(t => !isWA(t)));
-    S = Core.normalizeState({ settings: { demoMode: toDemo } });
-    pending = null;
+    const keepNames = S.settings.watch ? S.settings.watch.myNames : [];
+    S = Core.normalizeState({ settings: { demoMode: toDemo, watch: { myNames: keepNames, activity: [] } } });
+    pending = null; inbox = [];
+    await window.cats.watchSet('reset');
     Board.refresh(); await persist(); applyAlert(); renderAll();
     Board.toast(toDemo ? 'Demo reset. Import a demo export to start again.' : 'Switched to your real export. Whiskers starts empty.');
+    if (!toDemo) { watchSt = await window.cats.watchStatus(); ingest(watchSt.pending); }
   }
   async function resetState() { return startOver(true); }
 
   // ---------- notifications ----------
-  const KIND = { task: ['New task', 'tk'], review: ['Needs review', 'rv'], summary: ['Daily summary', 'sm'], followup: ['Follow-up', 'fu'], status: ['Status', 'st'] };
+  const KIND = { export: ['Export folder', 'rv'], task: ['New task', 'tk'], review: ['Needs review', 'rv'], summary: ['Daily summary', 'sm'], followup: ['Follow-up', 'fu'], status: ['Status', 'st'] };
   function renderBell() {
     const n = unread();
     const badge = $('bellCount'); badge.textContent = String(n); badge.hidden = n === 0;
@@ -167,7 +276,7 @@ const Whiskers = (() => {
     S.notifications.slice(0, 12).forEach(x => {
       const [label, cls] = KIND[x.kind] || ['Alert', 'tk'];
       p.append(h('button', { class: 'bell-item' + (x.read ? '' : ' unread'),
-        onclick: () => { x.read = true; persist(); $('bellPanel').hidden = true; applyAlert(); renderAll(); if (x.kind === 'summary') showTab(); else Board.go(x.taskId || ''); } },
+        onclick: () => { x.read = true; persist(); $('bellPanel').hidden = true; applyAlert(); renderAll(); if (x.kind === 'summary' || x.kind === 'export') showTab(); else Board.go(x.taskId || ''); } },
         h('span', { class: 'tag ' + cls, text: label }), h('span', { class: 'bell-title', text: x.title }), h('small', { text: ago(x.at) })));
     });
   }
@@ -415,6 +524,7 @@ const Whiskers = (() => {
         h('div', { class: 'w-card' }, h('h3', { text: 'What Whiskers is allowed to see' }),
           h('ul', { class: 'plain' },
             h('li', { text: 'Only the exported one-to-one chat with Nienke, a file you choose' }),
+            h('li', { text: 'Optional: one folder you choose, watched read-only. Other chats are ignored, and you confirm anything that cannot be verified' }),
             h('li', { text: 'Group chats are refused. Nothing from them is read or kept' }),
             h('li', { text: 'Nienke’s messages can become tasks. Your own messages are only used to see what is done or in progress' }),
             h('li', { text: 'No connection to WhatsApp. It cannot reply or send anything' }),
@@ -431,6 +541,7 @@ const Whiskers = (() => {
           h('p', { class: 'meta', text: 'Whiskers uses these names to tell your tasks from theirs. Applies to the next import.' }),
           h('div', { class: 'chips' }, S.settings.coworkers.map(n => h('span', { class: 'chip on cw' }, n, h('button', { class: 'x small', 'aria-label': 'Remove ' + n, onclick: () => removeCoworker(n), text: 'x' })))),
           h('div', { class: 'row', style: { marginTop: '6px' } }, h('input', { id: 'cwInput', placeholder: 'Add a co-worker name', onkeydown: e => { if (e.key === 'Enter') addCoworker(e.target.value); } }), h('button', { id: 'cwAdd', class: 'btn small', onclick: () => addCoworker($('cwInput').value), text: 'Add' })))),
+      renderWatchCard(),
       renderPreview(),
       renderSummary(),
       h('div', { class: 'w-grid' },

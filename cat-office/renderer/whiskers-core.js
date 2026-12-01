@@ -27,6 +27,7 @@
     s.learned = Object.assign({ rules: [], examples: [], distinct: [] }, s.learned);
     s.settings = Object.assign({ demoMode: true, coworkers: ['John'] }, s.settings);
     s.settings.followUp = Object.assign({ enabled: true, days: 14 }, s.settings.followUp);
+    s.settings.watch = Object.assign({ myNames: [], activity: [] }, s.settings.watch);   // optional export-folder watching: your own names, and a short log
     return s;
   }
 
@@ -610,6 +611,7 @@
   }
 
   return {
+    notify,
     SOURCE_LABEL, DEFAULT_OWNER, emptyState, normalizeState, processMessages, similarity, nounMatch, normalize,
     taskFromReview, mergeReview, dismissReview, applyStatusReview, applyDeadlineReview, proposeDeadline, suggestFromText,
     teach, forget, learnedDecision, markDistinct, isDistinct, rejectTask, restoreRemoved, splitDuplicate, undoStatus,

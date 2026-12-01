@@ -5,6 +5,7 @@ const path = require('path');
 const { makeDemoTasks } = require('./renderer/demo-tasks.js');
 const { readExportFile } = require('./zip-read.js');
 const TR = require('./transcribe.js');
+const { FolderWatcher } = require('./folder-watch.js');
 
 const DEMO = process.env.CAT_DEMO === '1';
 let win;
@@ -147,6 +148,64 @@ ipcMain.handle('import:choose', async () => {
 });
 ipcMain.handle('import:reimport', () => (lastImportPath && fs.existsSync(lastImportPath) ? readExport(lastImportPath) : { error: 'The last file is no longer there. Choose the export file again.' }));
 ipcMain.handle('import:last', () => (lastImportPath ? path.basename(lastImportPath) : ''));
+// ---- Optional export-folder watching (read-only). The window never gives us a path: you pick the folder in a native dialog, and
+// only this process remembers it. Files are only read. Nothing in that folder is ever written, moved or deleted.
+// Nothing is imported by the watcher: it hands a found export to the Whiskers tab, where you see a preview first.
+const watchFile = () => path.join(app.getPath('userData'), 'watch-folder.json');
+let watchCfg = { path: '', enabled: false, paused: false, since: 0, handled: {} };
+try { Object.assign(watchCfg, JSON.parse(fs.readFileSync(watchFile(), 'utf8'))); } catch { /* first run */ }
+let watcher = null;
+const watchPending = new Map();   // found, waiting for your decision (kept in memory only)
+function saveWatch() {
+  const keys = Object.keys(watchCfg.handled);
+  if (keys.length > 500) keys.sort((a, b) => watchCfg.handled[a].at - watchCfg.handled[b].at).slice(0, keys.length - 500).forEach(k => delete watchCfg.handled[k]);
+  try { fs.mkdirSync(path.dirname(watchFile()), { recursive: true }); fs.writeFileSync(watchFile(), JSON.stringify(watchCfg)); } catch { /* the choice is only lost after a restart */ }
+}
+function watchStatus() {
+  const w = watcher ? watcher.status() : {};
+  return { path: watchCfg.path, enabled: watchCfg.enabled, paused: watchCfg.paused, running: !!w.running, error: w.error || '', lastCheck: w.lastCheck || 0, older: w.older || 0, pending: [...watchPending.values()] };
+}
+const pushWatch = () => send('watch:state', watchStatus());
+async function onWatchFound(c) {
+  const item = { hash: c.hash, name: c.name, size: c.size, at: c.mtimeMs };
+  try { const r = readExportFile(c.buffer); item.text = r.text; item.note = r.note; } catch (e) { item.error = e.message; }
+  watchPending.set(c.hash, item); send('watch:found', item); pushWatch();
+}
+function stopWatch() { if (watcher) watcher.stop(); watcher = null; }
+function startWatch() {
+  stopWatch();
+  if (!watchCfg.enabled || !watchCfg.path) return;
+  watcher = new FolderWatcher({ dir: watchCfg.path, since: watchCfg.since, isHandled: h => !!watchCfg.handled[h], isPending: h => watchPending.has(h), onFound: onWatchFound,
+    onEvent: e => { send('watch:event', e); pushWatch(); }, pollMs: +process.env.CAT_WATCH_POLL_MS || undefined, stableMs: process.env.CAT_WATCH_STABLE_MS ? +process.env.CAT_WATCH_STABLE_MS : undefined });
+  watcher.start(watchCfg.paused);
+}
+ipcMain.handle('watch:status', () => watchStatus());
+ipcMain.handle('watch:choose', async () => {
+  const r = await dialog.showOpenDialog(win, { title: 'Choose the folder where you save your WhatsApp exports', properties: ['openDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  try { fs.readdirSync(r.filePaths[0]); } catch { return { error: 'That folder cannot be read. Choose another one.' }; }
+  Object.assign(watchCfg, { path: r.filePaths[0], enabled: true, paused: false, since: Date.now() });
+  watchPending.clear(); saveWatch(); startWatch(); pushWatch();
+  return watchStatus();
+});
+ipcMain.handle('watch:set', async (_e, { action }) => {
+  if (action === 'pause') { watchCfg.paused = true; if (watcher) watcher.pause(); }
+  else if (action === 'resume') { watchCfg.paused = false; if (watcher) watcher.resume(); }
+  else if (action === 'off') { watchCfg.enabled = false; stopWatch(); watchPending.clear(); }
+  else if (action === 'on') { if (!watchCfg.path) return { error: 'Choose a folder first.' }; Object.assign(watchCfg, { enabled: true, paused: false, since: Date.now() }); startWatch(); }
+  else if (action === 'forget') { Object.assign(watchCfg, { path: '', enabled: false, paused: false }); stopWatch(); watchPending.clear(); }
+  else if (action === 'reset') { watchCfg.handled = {}; watchPending.clear(); if (watcher) watcher.seen.clear(); }
+  else if (action === 'scan') { if (!watcher) return { error: 'Folder watching is off.' }; await watcher.scan(true); }
+  else return { error: 'Unknown action.' };
+  saveWatch(); pushWatch();
+  return watchStatus();
+});
+ipcMain.handle('watch:resolve', (_e, { hash, outcome }) => {
+  if (!['imported', 'dismissed', 'rejected'].includes(outcome) || typeof hash !== 'string') return false;
+  watchCfg.handled[hash] = { outcome, at: Date.now() }; watchPending.delete(hash); saveWatch(); pushWatch();
+  return true;
+});
+
 ipcMain.handle('whiskers:load', () => { try { return JSON.parse(fs.readFileSync(whiskersFile(), 'utf8')); } catch { return null; } });
 ipcMain.handle('whiskers:save', (_e, state) => {
   fs.mkdirSync(path.dirname(whiskersFile()), { recursive: true });
@@ -204,5 +263,6 @@ app.whenReady().then(() => {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  startWatch();
 });
-app.on('window-all-closed', () => { running.forEach(c => c.kill()); app.quit(); });
+app.on('window-all-closed', () => { running.forEach(c => c.kill()); stopWatch(); app.quit(); });
