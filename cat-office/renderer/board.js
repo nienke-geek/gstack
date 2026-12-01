@@ -30,15 +30,16 @@ const Board = (() => {
   const todayStr = () => isoLocal(new Date());
 
   const avCache = {};
-  function avatarSrc(color) {
-    if (avCache[color]) return avCache[color];
+  function avatarSrc(color, kind) {
+    const key = color + '|' + (kind || '');
+    if (avCache[key]) return avCache[key];
     const c = document.createElement('canvas'); c.width = c.height = 64;
     const x = c.getContext('2d');
     x.scale(0.62, 0.62);
-    drawCat(x, 52, 62, color, 'working', 0, false);
-    return (avCache[color] = c.toDataURL());
+    drawCat(x, 52, 62, color, 'working', 0, false, kind);
+    return (avCache[key] = c.toDataURL());
   }
-  const avatar = a => a ? h('img', { class: 'av', src: avatarSrc(a.color), alt: a.name }) : h('span', { class: 'av av-none', text: '?' });
+  const avatar = a => a ? h('img', { class: 'av', src: avatarSrc(a.color, a.kind), alt: a.name }) : h('span', { class: 'av av-none', text: '?' });
 
   function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => window.cats.tasksSave(tasks), 150); }
   function log(t, text) { t.history.push({ t: Date.now(), text }); }
@@ -224,6 +225,7 @@ const Board = (() => {
     const a = agentOf(t);
     if (!a) return toast('Assign a cat first.');
     if (runs[a.id]) return toast(`${a.name} is busy with another task.`);
+    if (a.kind === 'transcriber') return runTranscription(t, a);
     runs[a.id] = t.id; state[a.id] = 'working';
     t.status = 'in_progress'; t.output = ''; t.proposedAction = '';
     log(t, `${a.name} started working`);
@@ -256,6 +258,112 @@ const Board = (() => {
     tasks.unshift(t); save();
     openTask(t.id);
     const inp = document.querySelector('#drawer .title-in'); if (inp) inp.focus();
+  }
+
+  // ---------- Transcriber (local Whisper, runs on this computer) ----------
+  let setup = null, setupLoading = false;
+  const LANG_NAMES = { auto: 'Detect automatically', en: 'English', nl: 'Dutch' };
+  const langName = c => LANG_NAMES[c] || String(c || '').toUpperCase();
+  async function loadSetup() {
+    setupLoading = true;
+    try { setup = await window.cats.transcribeCheck(); } catch { setup = { ok: false, message: 'Could not check the setup.' }; }
+    setupLoading = false;
+    const t = openId && get(openId); if (t && !runs[t.assignee]) renderDrawer();
+  }
+  function stageText(p) {
+    if (!p) return 'Starting...';
+    if (p.stage === 'loading') return 'Loading the Whisper model (the first time can take a minute)...';
+    if (p.stage === 'transcribing') return typeof p.pct === 'number' ? `Transcribing... ${p.pct}%` : 'Transcribing...';
+    return 'Starting...';
+  }
+  function paintProgress(t) {
+    const box = document.getElementById('tprog'); if (!box || openId !== t.id) return;
+    const p = t.progress || {}; const known = p.stage === 'transcribing' && typeof p.pct === 'number';
+    box.className = 'prog' + (known ? '' : ' busy');
+    box.firstChild.style.width = known ? p.pct + '%' : '';
+    const tx = document.getElementById('tprogtxt'); if (tx) tx.textContent = stageText(p);
+  }
+  async function chooseRecording(t) {
+    const r = await window.cats.transcribeChoose(t.id);
+    if (!r || r.canceled) return;
+    if (r.error) { t.transcribeError = r.error; toast(r.error); renderDrawer(); return; }
+    t.media = { name: r.name, kind: r.kind, sizeMB: r.sizeMB }; t.transcribeError = '';
+    if (!t.title || t.title === 'Transcribe recording') t.title = 'Transcribe ' + r.name;
+    log(t, `Recording chosen: ${r.name} (${r.kind}, ${r.sizeMB} MB)`); commit(true);
+  }
+  function recordingBlock(t, a, running) {
+    const det = t.media && t.media.detected;
+    const sel = select(Object.entries(LANG_NAMES), t.transcribeLanguage || 'auto', v => { t.transcribeLanguage = v; log(t, 'Language: ' + langName(v)); commit(false); });
+    if (running) sel.disabled = true;
+    const unsure = det && (det.probability < 0.6 || !['en', 'nl'].includes(det.language));
+    return h('div', { class: 'rec' },
+      h('div', { class: 'sec', style: { margin: '0 0 6px' }, text: 'Recording' }),
+      h('div', { class: 'fname', text: t.media ? t.media.name : 'No file chosen yet' }),
+      t.media && t.media.kind ? h('div', { class: 'note', text: `${t.media.kind === 'video' ? 'Video' : 'Audio'} \u00b7 ${t.media.sizeMB} MB` }) : null,
+      h('div', { class: 'row' }, h('button', { class: 'btn small', disabled: running, onclick: () => chooseRecording(t), text: t.media ? 'Choose a different file' : 'Choose audio or video file' })),
+      field('Language', sel),
+      det ? h('div', { class: unsure ? 'badline' : 'okline', text: `Detected language: ${langName(det.language)} (${Math.round(det.probability * 100)}% sure)` }) : null,
+      unsure ? h('div', { class: 'note', text: 'Not sure about the language. If the text looks wrong, choose English or Dutch above and transcribe again.' }) : null,
+      running ? h('div', {}, h('div', { id: 'tprog', class: 'prog busy' }, h('div', { class: 'bar' })), h('div', { id: 'tprogtxt', class: 'note', text: stageText(t.progress) })) : null,
+      !running && t.transcribeError ? h('div', { class: 'err', text: t.transcribeError }) : null,
+      setup && setup.ok ? h('div', { class: 'note', text: 'Local Whisper is ready' + (setup.engine === 'script' ? ' (demo engine)' : ` (model: ${setup.model})`) + '. The recording stays on this computer. It is never uploaded or copied.' }) : null,
+      setup && !setup.ok ? h('div', { class: 'err' }, setup.message || 'Local Whisper is not ready.', h('div', { class: 'row', style: { margin: '6px 0 0' } }, h('button', { class: 'btn small ghost', onclick: () => { setup = null; loadSetup(); }, text: 'Check again' }))) : null);
+  }
+  async function runTranscription(t, a) {
+    if (!t.media) return toast('Choose a recording first.');
+    const language = t.transcribeLanguage || 'auto';
+    runs[a.id] = t.id; state[a.id] = 'working';
+    t.status = 'in_progress'; t.output = ''; t.proposedAction = ''; t.transcribeError = ''; t.progress = { stage: 'starting' };
+    if (t.media) delete t.media.detected;
+    log(t, `${a.name} started transcribing ${t.media.name} (${langName(language)})`);
+    commit(openId === t.id);
+    const res = await window.cats.transcribeStart(a.id, t.id, language);
+    if (!res.ok) {
+      delete runs[a.id]; state[a.id] = 'idle'; t.status = 'pending'; t.progress = null; t.transcribeError = res.error;
+      log(t, 'Could not start: ' + res.error); toast(res.error); commit(openId === t.id);
+    }
+  }
+  function transcriptDone(t, a, code) {
+    t.progress = null;
+    if (code === 0) {
+      t.status = 'awaiting_approval'; t.proposedAction = ''; t.output = t.output.trim();
+      const words = t.output ? t.output.split(/\s+/).length : 0;
+      log(t, `${a.name} finished the transcript (${words} words)`);
+      toast(`${a.name} finished "${t.title || 'Untitled task'}". Ready for review.`);
+    } else {
+      t.status = 'pending';
+      if (t.output.trim()) t.output = t.output.trim() + `\n\n[${code === null ? 'Stopped early' : 'Stopped because of an error'}. This transcript is incomplete.]`;
+      log(t, code === null ? 'Stopped before finishing. Any text so far is kept and marked incomplete.' : 'Transcription failed: ' + (t.transcribeError || 'unknown reason'));
+    }
+    commit(openId === t.id);
+  }
+  function onTranscribe(e) {
+    const t = get(e.taskId); if (!t) return;
+    if (e.kind === 'stage') t.progress = { ...(t.progress || {}), stage: e.stage };
+    else if (e.kind === 'progress') t.progress = { ...(t.progress || {}), pct: e.pct };
+    else if (e.kind === 'info') {
+      if (t.media) t.media.detected = { language: e.language, probability: e.probability };
+      t.progress = { ...(t.progress || {}), duration: e.duration };
+      log(t, `Detected language: ${langName(e.language)} (${Math.round(e.probability * 100)}% sure)`); save();
+      if (openId === t.id) renderDrawer();
+    } else if (e.kind === 'error') { t.transcribeError = e.message; toast(e.message); }
+    paintProgress(t);
+  }
+  async function copyTranscript(t) {
+    try { await navigator.clipboard.writeText(t.output); toast('Transcript copied.'); }
+    catch { toast('Could not copy. Select the text and press Ctrl+C.'); }
+  }
+  async function saveTranscript(t) {
+    const base = (t.media ? t.media.name.replace(/\.[^.]+$/, '') : 'transcript') + ' transcript';
+    const r = await window.cats.transcribeSave(t.output, base);
+    if (!r || r.canceled) return;
+    if (r.error) return toast(r.error);
+    log(t, `Transcript saved as ${r.name}`); commit(false); toast(`Saved ${r.name}`);
+  }
+  function newTranscription(agentId) {
+    const t = { id: uid(), title: 'Transcribe recording', category: 'Documents', description: '', notes: '', assignee: agentId, status: 'pending', priority: 'Normal', due: '', external: false, output: '', proposedAction: '', feedback: '', transcribeLanguage: 'auto', history: [] };
+    log(t, 'Task created'); tasks.unshift(t); save();
+    show('board'); openTask(t.id);
   }
 
   // ---------- drawer ----------
@@ -293,10 +401,15 @@ const Board = (() => {
           h('button', { class: 'btn small go', onclick: () => { WhiskersCore.completeTask(t, Date.now()); commit(true); toast('Marked completed.'); }, text: 'Mark completed' }),
           h('button', { class: 'btn small ghost', onclick: () => { WhiskersCore.archiveTask(t, Date.now()); commit(true); toast('Archived, not completed.'); }, text: 'Archive' }))));
     }
+    const isT = !!a && a.kind === 'transcriber';
+    if (isT) { kids.push(recordingBlock(t, a, running)); if (setup === null && !setupLoading) loadSetup(); }
     const outBlock = [
-      h('div', { class: 'sec', text: 'Output' }),
-      h('pre', { id: 'out', class: t.output ? '' : 'none', text: t.output || (a ? 'No output yet. Press Start work.' : 'No output yet. Assign a cat first.') }),
+      h('div', { class: 'sec', text: isT ? 'Transcript' : 'Output' }),
+      h('pre', { id: 'out', class: t.output ? '' : 'none', text: t.output || (isT ? 'No transcript yet. Choose a recording and press Start transcribing.' : a ? 'No output yet. Press Start work.' : 'No output yet. Assign a cat first.') }),
     ];
+    if (isT && t.output) outBlock.push(h('div', { class: 'row', style: { marginTop: '8px' } },
+      h('button', { class: 'btn small', onclick: () => copyTranscript(t), text: 'Copy transcript' }),
+      h('button', { class: 'btn small', onclick: () => saveTranscript(t), text: 'Save as .txt' })));
     if (t.status === 'awaiting_approval') {
       const fb = h('textarea', { rows: '2', placeholder: 'What should change? (required to send back)' });
       kids.push(h('div', { class: 'review' },
@@ -348,7 +461,7 @@ const Board = (() => {
     kids.push(h('div', { class: 'row' },
       running
         ? h('button', { class: 'btn ghost', onclick: () => window.cats.stop(t.assignee), text: 'Stop' })
-        : h('button', { class: 'btn', disabled: !a, onclick: () => runTask(t), text: t.output ? 'Run again' : 'Start work' }),
+        : h('button', { class: 'btn', disabled: !a || (isT && !t.media), onclick: () => runTask(t), text: isT ? (t.output ? 'Transcribe again' : 'Start transcribing') : (t.output ? 'Run again' : 'Start work') }),
       h('div', { style: { flex: '1' } }, select(STATUSES.map(s => [s.key, 'Move to: ' + s.label]), t.status, v => { moveTask(t, v); renderDrawer(); }))));
 
     if (t.status !== 'awaiting_approval') kids.push(...outBlock);
@@ -391,6 +504,7 @@ const Board = (() => {
     const t = get(runs[agentId]); if (!t) return;
     delete runs[agentId];
     const a = agents.find(x => x.id === agentId);
+    if (a && a.kind === 'transcriber') return transcriptDone(t, a, code);
     if (code === 0) {
       const m = t.output.match(/^PROPOSED ACTION:\s*(.*)$/mi);
       t.proposedAction = m ? m[1].trim() : '';
@@ -435,5 +549,5 @@ const Board = (() => {
     renderFilters();
   }
 
-  return { showFilter: key => { filterCat = key; show('board'); renderFilters(); renderBoard(); }, init, onOutput, onDone, closeDrawer, getTasks: () => tasks, setTasks: l => { tasks = l; }, refresh, go, show, toast, avatar, workers, render: () => { renderFilters(); renderBoard(); }, save };
+  return { newTranscription, onTranscribe, showFilter: key => { filterCat = key; show('board'); renderFilters(); renderBoard(); }, init, onOutput, onDone, closeDrawer, getTasks: () => tasks, setTasks: l => { tasks = l; }, refresh, go, show, toast, avatar, workers, render: () => { renderFilters(); renderBoard(); }, save };
 })();

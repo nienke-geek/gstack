@@ -13,6 +13,7 @@ async function init() {
   agents = await window.cats.list();
   agents.forEach(a => state[a.id] = 'idle');
   window.cats.onOutput(({ id, text }) => { Board.onOutput(id, text); logs[id] = (logs[id] || '') + text; if (id === selected) renderLog(); });
+  window.cats.onTranscribe(e => Board.onTranscribe(e));
   window.cats.onDone(({ id, code }) => { Board.onDone(id, code); if (code !== 0) { state[id] = 'idle'; return; } state[id] = 'done'; setTimeout(() => { if (state[id] === 'done') state[id] = 'idle'; }, 4000); });
   await Board.init();
   await Whiskers.init();
@@ -25,8 +26,8 @@ function loop(t) {
   drawPlant(ctx, 40, 90); drawPlant(ctx, W - 40, 90);
   agents.forEach((a, i) => {
     const p = slot(i);
-    drawDesk(ctx, p.x, p.y + 52, state[a.id] === 'working', t);
-    drawCat(ctx, p.x, p.y, a.color, state[a.id], t, a.id === selected);
+    drawDesk(ctx, p.x, p.y + 52, state[a.id] === 'working', t, a.kind);
+    drawCat(ctx, p.x, p.y, a.color, state[a.id], t, a.id === selected, a.kind);
     ctx.font = 'bold 16px sans-serif'; ctx.textAlign = 'center';
     ctx.fillStyle = '#3a2a4d'; ctx.fillText(a.name, p.x, p.y + 126);
   });
@@ -44,8 +45,8 @@ function select(id) {
   selected = id;
   const a = agents.find(x => x.id === id);
   $('empty').hidden = true; $('detail').hidden = false;
-  const monitor = a.kind === 'monitor';
-  $('taskControls').hidden = monitor; $('wBlock').hidden = !monitor;
+  const monitor = a.kind === 'monitor', transcriber = a.kind === 'transcriber';
+  $('taskControls').hidden = monitor || transcriber; $('wBlock').hidden = !monitor; $('tBlock').hidden = !transcriber;
   if (monitor) $('wSummary').textContent = Whiskers.summary();
   $('dName').textContent = a.name; $('dRole').textContent = a.role;
   renderLog();
@@ -76,6 +77,8 @@ $('hire').addEventListener('close', async () => {
   select(a.id);
 });
 
+$('tNew').onclick = () => Board.newTranscription(selected);
+$('tBoard').onclick = () => Board.show('board');
 $('wOpen').onclick = () => Whiskers.showTab();
 $('wCheck').onclick = () => Whiskers.check('manual');
 

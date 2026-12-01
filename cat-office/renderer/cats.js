@@ -30,17 +30,21 @@ function drawPlant(ctx, x, y) {
   }
 }
 
-function drawDesk(ctx, x, y, working, t) {
+function drawDesk(ctx, x, y, working, t, kind) {
   rr(ctx, x - 70, y, 140, 50, 10); outline(ctx, '#c98b5b');
   rr(ctx, x - 26, y - 46, 52, 40, 6); outline(ctx, working ? '#8affc1' : '#5a5a7a');
-  if (working) {
+  if (kind === 'transcriber') {
+    // a little sound wave: it dances while the cat is listening, and rests flat otherwise
+    ctx.fillStyle = INK;
+    for (let i = 0; i < 7; i++) { const hgt = working ? 6 + Math.abs(Math.sin(t / 130 + i * 1.3)) * 22 : 4; ctx.fillRect(x - 21 + i * 6.5, y - 26 - hgt / 2, 4, hgt); }
+  } else if (working) {
     ctx.fillStyle = INK;
     for (let i = 0; i < 3; i++) ctx.fillRect(x - 18, y - 38 + i * 10, 14 + ((t / 150 + i * 5) % 20), 4);
   }
   rr(ctx, x - 10, y - 8, 20, 8, 3); outline(ctx, '#aaa');
 }
 
-function drawCat(ctx, x, y, color, state, t, selected) {
+function drawCat(ctx, x, y, color, state, t, selected, kind) {
   const bob = state === 'working' ? Math.sin(t / 90) * 3 : state === 'idle' ? Math.sin(t / 600) * 1.5 : Math.sin(t / 200) * 5;
   ctx.save(); ctx.translate(x, y + bob);
   if (selected) { ctx.beginPath(); ctx.ellipse(0, 48, 56, 12, 0, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,209,102,.8)'; ctx.fill(); }
@@ -51,6 +55,8 @@ function drawCat(ctx, x, y, color, state, t, selected) {
   ctx.beginPath(); ctx.ellipse(0, 28, 34, 28, 0, 0, Math.PI * 2); outline(ctx, color);
   // belly
   ctx.beginPath(); ctx.ellipse(0, 36, 18, 16, 0, 0, Math.PI * 2); ctx.fillStyle = '#fff6e5'; ctx.fill();
+  // headphone band (behind the ears and head, peeking out between the ears)
+  if (kind === 'transcriber') { ctx.beginPath(); ctx.arc(0, -6, 44, Math.PI * 1.08, Math.PI * 1.92); ctx.lineWidth = 9; ctx.strokeStyle = INK; ctx.lineCap = 'round'; ctx.stroke(); ctx.lineWidth = 4; ctx.strokeStyle = '#2a9d8f'; ctx.stroke(); }
   // ears
   for (const s of [-1, 1]) {
     ctx.beginPath(); ctx.moveTo(s * 34, -14); ctx.lineTo(s * 30, -48); ctx.lineTo(s * 8, -26); ctx.closePath(); outline(ctx, color);
@@ -69,6 +75,12 @@ function drawCat(ctx, x, y, color, state, t, selected) {
   ctx.beginPath(); ctx.moveTo(-4, 6); ctx.lineTo(4, 6); ctx.lineTo(0, 11); ctx.closePath(); ctx.fillStyle = '#ff6b8b'; ctx.fill();
   ctx.beginPath(); ctx.moveTo(0, 11); ctx.quadraticCurveTo(-5, 18, -10, 14); ctx.moveTo(0, 11); ctx.quadraticCurveTo(5, 18, 10, 14); ctx.lineWidth = 2.5; ctx.strokeStyle = INK; ctx.stroke();
   for (const s of [-1, 1]) for (const dy of [0, 7]) { ctx.beginPath(); ctx.moveTo(s * 22, 6 + dy); ctx.lineTo(s * 44, 2 + dy * 1.4); ctx.lineWidth = 2; ctx.stroke(); }
+  // headphone cups and a tiny microphone
+  if (kind === 'transcriber') {
+    for (const s of [-1, 1]) { rr(ctx, s * 39 - 8, -18, 16, 30, 7); outline(ctx, '#2a9d8f'); ctx.beginPath(); ctx.arc(s * 39, -3, 3, 0, Math.PI * 2); ctx.fillStyle = '#e9fff9'; ctx.fill(); }
+    ctx.beginPath(); ctx.moveTo(-39, 10); ctx.quadraticCurveTo(-36, 26, -16, 22); ctx.lineWidth = 3; ctx.strokeStyle = INK; ctx.stroke();
+    ctx.beginPath(); ctx.arc(-14, 22, 5, 0, Math.PI * 2); outline(ctx, '#ff6b8b');
+  }
   // paws on keyboard
   if (state === 'working') for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * 18, 52 + Math.sin(t / 70 + s) * 3, 11, 8, 0, 0, Math.PI * 2); outline(ctx, color); }
   // status bubbles
@@ -79,5 +91,6 @@ function drawCat(ctx, x, y, color, state, t, selected) {
     ctx.font = 'bold 20px sans-serif'; ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.fillText('!', 40, -47); ctx.textAlign = 'start';
   }
   if (state === 'done') { ctx.fillStyle = '#ff6b8b'; ctx.fillText('♥', -8, -62 - ((t / 30) % 10)); }
+  if (kind === 'transcriber' && state === 'working') { ctx.fillStyle = INK; ctx.fillText('♪', 46, -50 - ((t / 50) % 16)); ctx.fillText('♫', -58, -44 - (((t + 400) / 60) % 14)); }
   ctx.restore();
 }
