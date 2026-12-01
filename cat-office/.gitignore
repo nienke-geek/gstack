@@ -1,1 +1,3 @@
-node_modules
+transcribe/.venv/
+transcribe/models/
+__pycache__/
