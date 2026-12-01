@@ -83,3 +83,26 @@ Mochi starts **not connected** to any email. This version has no email or sign-i
 When email is built (a separate milestone), it will use the provider's secure sign-in, show you the verified address before reading any mail,
 let you disconnect or switch accounts, read only the account you personally connect, start read-only, and save drafts inside Cat Office.
 
+## Watch an export folder (optional)
+
+Instead of choosing every export by hand, you can let Whiskers watch one folder. It is off until you turn it on.
+
+1. Whiskers tab: switch to your real export (folder watching is not available in demo mode).
+2. **Your name in WhatsApp exports:** type your name the way it appears in your export files, then Add. This is a setting on your computer. It is not stored in the code.
+3. **Choose folder...** and pick the Windows folder where you save your exports (for example `C:\Users\you\Documents\WhatsApp exports`).
+4. Save a new WhatsApp export (.zip or .txt) in that folder while Cat Office is open. Within a few seconds Whiskers shows it under **Found in your folder**.
+5. **Preview and import** opens the usual preview with the task suggestions. Nothing is imported until you press Import. Unclear requests stay in **Needs review**.
+
+What is accepted:
+- **Accepted:** exactly two people, Nienke and one of your names (the one-to-one chat).
+- **Asked first:** the participants cannot be verified (for example your name is not set, or you appear under a different name). Nothing is processed until you confirm. You can also tell Whiskers to remember that name.
+- **Ignored:** group chats, chats without Nienke, and files that are not WhatsApp exports. Nothing from them is read, kept or turned into tasks. Only the fact that they were ignored is remembered (by a fingerprint of the file, not its name or text).
+
+Same export twice: a file with the same content is recognised and not offered again. If a different file contains messages you already imported, the usual duplicate checks apply, so the preview shows only what is new.
+
+Control:
+- **Pause / Resume**, **Turn off / Turn on**, **Check folder now**, **Change folder**, **Forget folder**.
+- Files that were already in the folder before you turned watching on are not opened by themselves. **Check folder now** looks at them.
+- Whiskers stays read-only. It only reads files in that one folder (no sub-folders, no links). It never changes, moves, renames or deletes anything there, and it cannot send or reply to anything.
+- It only works while Cat Office is open.
+

@@ -25,7 +25,7 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') 
         setTimeout(() => outCb({ id, text: 'Draft text here\n' }), 100);
         setTimeout(() => outCb({ id, text: 'PROPOSED ACTION: Send it to the client\n' }), 200);
         setTimeout(() => doneCb({ id, code: 0 }), 300); return { ok: true }; },
-      onOutput: cb => outCb = cb, onDone: cb => doneCb = cb, onTranscribe() {}, transcribeCheck: async () => ({ ok: true, engine: "script", model: "demo" }) };
+      onOutput: cb => outCb = cb, onDone: cb => doneCb = cb, onTranscribe() {}, watchStatus: async () => ({ path: '', enabled: false, paused: false, running: false, error: '', older: 0, lastCheck: 0, pending: [] }), watchSet: async () => ({ path: '', enabled: false, paused: false, running: false, error: '', older: 0, lastCheck: 0, pending: [] }), watchChoose: async () => ({ canceled: true }), watchResolve: async () => true, onWatchFound() {}, onWatchState() {}, transcribeCheck: async () => ({ ok: true, engine: "script", model: "demo" }) };
   });
   await p.goto(PAGE);
   await p.click('#tabBoard');

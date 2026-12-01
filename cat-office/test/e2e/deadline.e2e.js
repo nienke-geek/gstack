@@ -19,7 +19,7 @@ const STUB = () => {
     whiskersLoad: async () => wstate, whiskersSave: async s => { wstate = JSON.parse(JSON.stringify(s)); return true; },
     importChoose: async () => { if (!window.__file) return { canceled: true }; last = window.__file.name; return { ...window.__file }; },
     importReimport: async () => (window.__file ? { ...window.__file } : { error: 'gone' }),
-    importLast: async () => last, onOutput() {}, onDone() {}, onTranscribe() {}, transcribeCheck: async () => ({ ok: true, engine: "script", model: "demo" }),
+    importLast: async () => last, onOutput() {}, onDone() {}, onTranscribe() {}, watchStatus: async () => ({ path: '', enabled: false, paused: false, running: false, error: '', older: 0, lastCheck: 0, pending: [] }), watchSet: async () => ({ path: '', enabled: false, paused: false, running: false, error: '', older: 0, lastCheck: 0, pending: [] }), watchChoose: async () => ({ canceled: true }), watchResolve: async () => true, onWatchFound() {}, onWatchState() {}, transcribeCheck: async () => ({ ok: true, engine: "script", model: "demo" }),
   };
 };
 
