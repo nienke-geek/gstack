@@ -106,3 +106,18 @@ Control:
 - Whiskers stays read-only. It only reads files in that one folder (no sub-folders, no links). It never changes, moves, renames or deletes anything there, and it cannot send or reply to anything.
 - It only works while Cat Office is open.
 
+## Auto-work (Michael starts the work)
+
+Auto-work is off until you turn it on in the **Michael** tab. While Cat Office is open, Michael checks the Task Board every few seconds.
+For each **new, clear, eligible** task he assigns the right cat (with the reason in the activity history) and starts the work. The cat prepares a draft, research or a document.
+
+- **Where results go:** every result stops in **Awaiting approval**, with the full result and the proposed action, and an alert in the Alerts bell. You review and approve in the usual two steps. Changing the draft, recipient or action clears the approval. Auto-work never approves, completes or sends anything. External actions are disabled in this version.
+- **You are in control:** Turn on, Pause, Resume, Turn off. Choose which task categories it may handle (Admin, Invoices & receipts, Follow-ups, Documents, Research, Content).
+- **Only new tasks:** tasks that were already on the board when you turned it on are left alone (the card tells you how many). **Also handle them** lets you include them on purpose.
+- **Needs your input:** a task is not started and is shown as "Needs your input" (Michael tab, board filter, alert) when it is ambiguous (inferred from indirect wording), needs access (a login, inbox, attachment or private file), has no clear specialist, needs a recording only you can choose, or when the work fails or is cut off. Choose **Try again** (up to 3 attempts) or **I will handle it**.
+- **Not started twice:** the claim is saved on the task before the work starts. If Cat Office is closed mid-work, the task comes back as "Needs your input: interrupted" and is not started again by itself. A finished task is never run again.
+- **Left alone:** tasks for a co-worker, personal reminders, tasks in categories you switched off.
+- **Separate from WhatsApp:** Auto-work only works on Board tasks. Whiskers (export import and folder watching) is unchanged. Unclear chat messages still wait in Needs review. For live WhatsApp see [docs/live-whatsapp-intake.md](docs/live-whatsapp-intake.md).
+
+To try it with the demo cats (Windows): `set CAT_DEMO=1` then `npm start`. Turn on Auto-work in the Michael tab, then import a chat export in the Whiskers tab, and watch the tasks reach Awaiting approval.
+
