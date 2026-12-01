@@ -47,3 +47,39 @@ Demo mode (default) uses made-up sample exports. Switch to your real export from
 Echo is a worker cat that turns speech in an audio or video file (MP3, M4A, WAV, MP4 and more) into text, in English or Dutch.
 It uses local Whisper, so recordings and transcripts stay on your computer. The text becomes the task's output, with options to copy it or save it as a `.txt` file.
 One-time setup (Windows, Mac, Linux) and the privacy details are in [transcribe/README.md](transcribe/README.md).
+
+## One office, one board: intake to approval (milestone 1)
+
+Cat Office works as one virtual office with one shared Task Board. The first complete workflow:
+
+1. **Collect.** Whiskers reads the WhatsApp chat export you choose and turns requests into tasks. Unclear messages stay in **Needs review** until you decide.
+2. **Assign.** Open the **Michael** tab (or click Michael in the office) and press **Review pending work**.
+   Michael summarises open tasks, deadlines and follow-ups, and proposes a specialist for each task, with the reason.
+   You **confirm**, **change** or **keep it unassigned**. Michael never assigns anything himself.
+3. **Prepare.** Open the task on the Task Board and press Start work. The assigned cat puts its draft on the board.
+   The task shows its source, assignee, deadline, status and full activity history.
+4. **Review and approve.** You see the complete draft, the recipient, the destination and the proposed external action.
+   - **Step 1: Approve draft.** You reviewed this exact version.
+   - **Step 2: Approve sending.** A separate click, only for tasks with an external action. It needs a recipient or destination.
+   - If anything in the approved package changes (draft, recipient, destination or proposed action), the approval is cancelled and you review the complete revised version again. Running the task again or sending it back also cancels it.
+   - **External execution is disabled in this milestone.** Approving only records your decision on the board. Nothing is ever sent.
+
+### Try it (demo)
+Windows (Command Prompt, in the cat-office folder). Demo mode makes the cats write placeholder drafts, so the claude CLI is not needed:
+```
+set CAT_DEMO=1
+npm start
+```
+Mac or Linux: `npm run start:demo`.
+
+1. Whiskers tab: stay in demo mode to import the made-up chat, or switch to your real export and choose a chat export (preview first, then import).
+2. Michael tab: **Review pending work**, then confirm or change the proposals.
+3. Task board: open a task, **Start work** (demo cats write placeholder drafts with a recipient and destination).
+4. Review the complete draft. Try **Edit draft** after step 1 and watch the approval get cancelled.
+5. Approve in two steps. The card then shows "Send approved, not sent".
+
+### Mochi and email
+Mochi starts **not connected** to any email. This version has no email or sign-in code at all.
+When email is built (a separate milestone), it will use the provider's secure sign-in, show you the verified address before reading any mail,
+let you disconnect or switch accounts, read only the account you personally connect, start read-only, and save drafts inside Cat Office.
+

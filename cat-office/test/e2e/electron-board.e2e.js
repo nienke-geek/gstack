@@ -30,6 +30,8 @@ const launch = () => electron.launch({ executablePath: require(path.join(ROOT, '
   ok((await p.textContent('.review .action')).includes('Move and rename the files'), 'category-specific proposed action: ' + (await p.textContent('.review .action')));
   await p.screenshot({ path: S + '/electron-review.png' });
   await p.click('.review button.go');
+  ok((await p.textContent('#drawer .pill')) === 'Awaiting approval', 'step 1 approves the draft only');
+  await p.click('.review button.go');
   ok((await p.textContent('#drawer .pill')) === 'Completed', 'approved in electron');
 
   // office view shows cat state change
@@ -54,7 +56,7 @@ const launch = () => electron.launch({ executablePath: require(path.join(ROOT, '
   await p.waitForSelector('#office'); await p.click('#tabBoard');
   ok(JSON.stringify(await counts()) === '[3,1,2,3]', 'state persisted after restart: ' + JSON.stringify(await counts()));
   await p.click('.card:has-text("Rename and file signed")');
-  ok((await p.textContent('.hist')).includes('Approved by you'), 'activity history persisted');
+  ok((await p.textContent('.hist')).includes('You approved'), 'activity history persisted');
   ok(errs.length === 0, 'no page errors ' + JSON.stringify(errs));
   console.log(`\n${pass} passed, ${fail} failed`);
   await app.close();

@@ -1,7 +1,7 @@
 // Runs every end-to-end test. Needs Playwright (npm i -D playwright) and, for Electron on Linux without a display, xvfb.
 const { spawnSync } = require('child_process');
 const path = require('path');
-const tests = [['board.e2e.js', false], ['whiskers-ui.e2e.js', false], ['deadline.e2e.js', false], ['electron-board.e2e.js', true], ['electron-whiskers.e2e.js', true], ['electron-transcriber.e2e.js', true], ['electron-transcriber-real.e2e.js', true]];
+const tests = [['board.e2e.js', false], ['whiskers-ui.e2e.js', false], ['deadline.e2e.js', false], ['electron-board.e2e.js', true], ['electron-whiskers.e2e.js', true], ['electron-milestone.e2e.js', true], ['electron-transcriber.e2e.js', true], ['electron-transcriber-real.e2e.js', true]];
 let failed = 0;
 for (const [file, electron] of tests) {
   const needXvfb = electron && process.platform === 'linux' && !process.env.DISPLAY;

@@ -48,7 +48,7 @@ const waitStatus = (p, st, ms = 15000) => p.waitForFunction(s => Board.getTasks(
   fs.writeFileSync(UD + '/whiskers.json', JSON.stringify({ processed: { m1: 1 }, reviews: [], log: [], notifications: [], settings: { demoMode: true } }));
   let app = await launch(); let { p, errs } = await open(app);
   const agents = await p.evaluate(() => window.cats.list());
-  ok(agents.map(a => a.name).join() === 'Mochi,Pixel,Biscuit,Whiskers,Echo', 'existing cats kept in order, Echo added: ' + agents.map(a => a.name));
+  ok(agents.map(a => a.name).join() === 'Mochi,Pixel,Biscuit,Whiskers,Echo,Michael', 'existing cats kept in order, Echo and Michael added: ' + agents.map(a => a.name));
   const echo = agents.find(a => a.id === 'transcriber');
   ok(echo && echo.kind === 'transcriber' && /transcriber/i.test(echo.role), 'Echo is the audio and video transcriber: ' + (echo && echo.role));
   ok(fs.existsSync(UD + '/agents-seeded.json'), 'Echo is only added once (marker saved)');
@@ -132,7 +132,7 @@ const waitStatus = (p, st, ms = 15000) => p.waitForFunction(s => Board.getTasks(
   t = await echoTask(p);
   ok(t && t.status === 'completed' && /^Hallo/.test(t.output) && t.media.name === 'Team meeting.m4a', 'after a restart the transcript and the file name are still there');
   const ags = await p.evaluate(() => window.cats.list());
-  ok(ags.filter(a => a.id === 'transcriber').length === 1 && ags.length === 5, 'Echo is not added twice');
+  ok(ags.filter(a => a.id === 'transcriber').length === 1 && ags.length === 6, 'Echo is not added twice');
   await p.evaluate(() => Board.go(Board.getTasks().find(x => x.assignee === 'transcriber').id)); await p.waitForSelector('#drawer .rec');
   await p.selectOption('#drawer .rec select', 'en');
   await p.click('#drawer button:has-text("Transcribe again")');

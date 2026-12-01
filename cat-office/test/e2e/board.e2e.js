@@ -59,9 +59,12 @@ const ok = (c, m) => { c ? pass++ : fail++; console.log((c ? 'PASS ' : 'FAIL ') 
   ok(!(await p.textContent('#out')).includes('PROPOSED ACTION'), 'proposed line stripped from output');
 
   // approve
+  const rcp = p.locator('[data-pkg="recipient"]'); await rcp.fill('Sunrise Travel'); await rcp.blur(); await p.waitForTimeout(150);
   await p.click('.review button.go');
-  ok((await p.textContent('#drawer .pill')) === 'Completed', 'approve -> completed');
-  ok((await p.textContent('.hist')).includes('nothing was actually sent'), 'history says nothing sent');
+  ok((await p.textContent('#drawer .pill')) === 'Awaiting approval' && /Step 2: Approve sending/.test(await p.textContent('.review')), 'step 1 only approves the draft: sending needs a separate step');
+  await p.click('.review button.go');
+  ok((await p.textContent('#drawer .pill')) === 'Completed', 'step 2 (approve sending) -> completed');
+  ok(/nothing was sent/.test(await p.textContent('.hist')), 'history says nothing was sent');
   ok(JSON.stringify(await counts()) === '[4,1,1,3]', 'counts after approve: ' + JSON.stringify(await counts()));
 
   // external task cannot be dragged to completed; internal can

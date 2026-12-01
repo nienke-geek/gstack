@@ -29,7 +29,7 @@ const pickFile = (app, f) => app.evaluate(({ dialog }, file) => { dialog.showOpe
     console.log(`     ${label}: ${JSON.stringify(t.output.slice(0, 140))}`);
     return t;
   };
-  await p.waitForFunction(() => true);
+  await p.waitForFunction(() => typeof Board !== 'undefined' && Board.getTasks().length > 0); await new Promise(r => setTimeout(r, 500)); // let the app finish starting
   let t = await run(clips.en.mp3, 'auto', 'English MP3, automatic language');
   ok(t.status === 'awaiting_approval' && /short test/i.test(t.output) && /friday/i.test(t.output), 'audio clip (MP3): transcript is the task output');
   ok(t.media.detected && t.media.detected.language === 'en', 'English detected automatically');
