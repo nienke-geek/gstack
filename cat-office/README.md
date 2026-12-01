@@ -41,3 +41,9 @@ Privacy
 - Data stays on this computer (`whiskers.json` in the app data folder). "Start over" deletes it.
 
 Demo mode (default) uses made-up sample exports. Switch to your real export from the Whiskers tab.
+
+## Echo (Transcriber)
+
+Echo is a worker cat that turns speech in an audio or video file (MP3, M4A, WAV, MP4 and more) into text, in English or Dutch.
+It uses local Whisper, so recordings and transcripts stay on your computer. The text becomes the task's output, with options to copy it or save it as a `.txt` file.
+One-time setup (Windows, Mac, Linux) and the privacy details are in [transcribe/README.md](transcribe/README.md).

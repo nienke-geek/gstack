@@ -26,7 +26,7 @@ const STUB = () => {
     importChoose: async () => { if (!window.__file) return { canceled: true }; last = window.__file.name; return { ...window.__file }; },
     importReimport: async () => (window.__file ? { ...window.__file } : { error: 'The last file is no longer there. Choose the export file again.' }),
     importLast: async () => last,
-    onOutput() {}, onDone() {},
+    onOutput() {}, onDone() {}, onTranscribe() {}, transcribeCheck: async () => ({ ok: true, engine: "script", model: "demo" }),
   };
 };
 (async () => {

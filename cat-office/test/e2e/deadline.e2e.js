@@ -19,7 +19,7 @@ const STUB = () => {
     whiskersLoad: async () => wstate, whiskersSave: async s => { wstate = JSON.parse(JSON.stringify(s)); return true; },
     importChoose: async () => { if (!window.__file) return { canceled: true }; last = window.__file.name; return { ...window.__file }; },
     importReimport: async () => (window.__file ? { ...window.__file } : { error: 'gone' }),
-    importLast: async () => last, onOutput() {}, onDone() {},
+    importLast: async () => last, onOutput() {}, onDone() {}, onTranscribe() {}, transcribeCheck: async () => ({ ok: true, engine: "script", model: "demo" }),
   };
 };
 
@@ -119,7 +119,7 @@ const EXPORT2 = EXPORT1 + '\n' + REPEATS;
   // everything else is preserved
   const untouched = ['contract'];
   ok(untouched.every(k => { const a = by(before, new RegExp(k)), c = by(t3, new RegExp(k)); return a.status === c.status && a.due === c.due && a.notes === c.notes && a.priority === c.priority && a.n === c.n; }), 'the finished task is unchanged');
-  ok(t3.every(c => { const a = before.find(x => x.id === c.id); return a && a.status === c.status && a.priority === c.priority && a.forWho === c.forWho && a.source === c.source && a.archived === c.archived && a.title === c.title; }), 'every task keeps its title, status, priority, owner, source and archive state');
+  ok(t3.every(c => { const a = before.find(x => x.id === c.id); return a && a.status === c.status && ['Low', 'Normal', 'High'].indexOf(c.priority) >= ['Low', 'Normal', 'High'].indexOf(a.priority) && a.forWho === c.forWho && a.source === c.source && a.archived === c.archived && a.title === c.title; }), 'every task keeps its title, status, owner, source and archive state (a repeat may raise a priority, never lower it)');
   ok(by(t3, /contract/).status === 'completed' && t3.length === 5, 'completed stays completed, still 5 tasks');
 
   // importing the same export again
