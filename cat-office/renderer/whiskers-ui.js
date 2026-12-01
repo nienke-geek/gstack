@@ -268,7 +268,7 @@ const Whiskers = (() => {
 
   // ---------- Whiskers tab ----------
   function showTab() {
-    ['viewOffice', 'viewBoard'].forEach(id => { $(id).hidden = true; });
+    ['viewOffice', 'viewBoard', 'viewMichael'].forEach(id => { if ($(id)) $(id).hidden = true; });
     $('viewWhiskers').hidden = false; $('addBtn').style.display = 'none';
     document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tabWhiskers'));
     Board.closeDrawer(); renderTab();

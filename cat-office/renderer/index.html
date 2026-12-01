@@ -12,6 +12,7 @@
   <nav>
     <button id="tabOffice" class="tab active">Office</button>
     <button id="tabBoard" class="tab">Task board</button>
+    <button id="tabMichael" class="tab">Michael</button>
     <button id="tabWhiskers" class="tab">Whiskers</button>
   </nav>
   <div id="bellWrap">
@@ -27,6 +28,7 @@
     <div id="detail" hidden>
       <h2 id="dName"></h2>
       <p id="dRole"></p>
+      <p id="dConn" class="conn" hidden></p>
       <div id="taskControls">
         <textarea id="task" rows="3" placeholder="Give this cat a task..."></textarea>
         <div class="row">
@@ -35,6 +37,11 @@
           <button id="fireBtn" class="btn ghost">Fire</button>
         </div>
         <pre id="log"></pre>
+      </div>
+      <div id="mBlock" hidden>
+        <p>Michael is the Office Manager. He looks at your open tasks, deadlines and follow-ups, and proposes a specialist for each task with a reason.</p>
+        <p>He only proposes. Nothing is assigned until you confirm or change it.</p>
+        <div class="row"><button id="mGo" class="btn go">Review pending work</button></div>
       </div>
       <div id="tBlock" hidden>
         <p>Echo turns speech in an audio or video file into text, on this computer. Recordings and transcripts never leave it. English and Dutch.</p>
@@ -67,6 +74,7 @@
   <div id="bulk" class="bulk" hidden></div>
   <div id="cols" class="cols"></div>
 </section>
+<section id="viewMichael" hidden></section>
 <section id="viewWhiskers" hidden></section>
 <aside id="drawer" hidden></aside>
 <div id="toast" hidden></div>
@@ -85,9 +93,12 @@
 <script src="whiskers-core.js"></script>
 <script src="chat-import.js"></script>
 <script src="demo-chat.js"></script>
+<script src="approval-core.js"></script>
+<script src="michael-core.js"></script>
 <script src="cats.js"></script>
 <script src="board.js"></script>
 <script src="whiskers-ui.js"></script>
+<script src="michael-ui.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

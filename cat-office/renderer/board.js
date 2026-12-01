@@ -20,7 +20,8 @@ const Board = (() => {
   const label = key => (STATUSES.find(s => s.key === key) || {}).label || key;
   const uid = () => 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const get = id => tasks.find(t => t.id === id);
-  const workers = () => agents.filter(a => a.kind !== 'monitor');
+  const workers = () => agents.filter(a => a.kind !== 'monitor' && a.kind !== 'manager');
+  const AP = ApprovalCore, MC = MichaelCore;
   const agentOf = t => workers().find(a => a.id === t.assignee);
   const WA = 'WhatsApp \u2013 Nienke';
   const hasWhiskers = () => typeof Whiskers !== 'undefined';
@@ -98,6 +99,7 @@ const Board = (() => {
       h('div', { class: 'card-top' },
         h('span', { class: 'tag', style: { background: CAT_COLORS[t.category] || '#eee' }, text: t.category }),
         t.reminder ? h('span', { class: 'tag rem', text: 'Reminder' }) : null,
+        apTag(t),
         t.priority === 'High' ? h('span', { class: 'prio', text: 'High' }) : null),
       h('div', { class: 'card-title', text: t.title || 'Untitled task' }),
       t.needsFollowUp ? h('div', { class: 'fubadge', text: `Needs follow-up \u00b7 ${WhiskersCore.ageDays(t, Date.now())} days` }) : null,
@@ -203,7 +205,7 @@ const Board = (() => {
   function moveTask(t, to) {
     if (t.status === to) return;
     if (runs[t.assignee] === t.id) { toast('Stop the cat first, it is still working on this.'); return; }
-    if (to === 'completed' && t.external) { toast('This task needs your approval before it can be completed.'); openTask(t.id); return; }
+    if (to === 'completed' && AP.needsSend(t) && !(t.approval && t.approval.state === 'send_approved')) { toast('This task needs your approval before it can be completed.'); openTask(t.id); return; }
     log(t, to === 'completed' ? 'Marked completed' : `Moved from ${label(t.status)} to ${label(to)}`);
     t.status = to; t.touchedAt = Date.now(); t.needsFollowUp = false;
     commit(openId === t.id);
@@ -217,7 +219,7 @@ const Board = (() => {
       t.feedback ? `The reviewer sent this back with feedback, please address it: ${t.feedback}` : null,
       '',
       'Write the finished work. Do NOT take any external action (do not send, pay, share or publish anything).',
-      'End with one last line that starts with "PROPOSED ACTION:" and says what should happen externally once approved.',
+      'End with these lines, each on its own line: "RECIPIENT:" (who it would go to, or leave empty), "DESTINATION:" (where it would go, for example Email or LinkedIn), and last "PROPOSED ACTION:" (what should happen externally once approved).',
     ].filter(x => x !== null).join('\n');
   }
 
@@ -227,6 +229,7 @@ const Board = (() => {
     if (runs[a.id]) return toast(`${a.name} is busy with another task.`);
     if (a.kind === 'transcriber') return runTranscription(t, a);
     runs[a.id] = t.id; state[a.id] = 'working';
+    AP.reset(t, Date.now(), 'the work was started again');
     t.status = 'in_progress'; t.output = ''; t.proposedAction = '';
     log(t, `${a.name} started working`);
     commit(openId === t.id);
@@ -237,14 +240,28 @@ const Board = (() => {
     }
   }
 
-  function approve(t) {
-    t.status = 'completed'; t.feedback = '';
-    log(t, t.external ? 'Approved by you. Demo mode: nothing was actually sent or changed.' : 'Approved by you.');
+  // Step 1: you reviewed the complete draft. Step 2 (a separate click, external tasks only): you approve sending it.
+  // Both only record your decision. External execution is disabled in this milestone.
+  function approveDraft(t) {
+    const r = AP.approveDraft(t, Date.now());
+    if (!r.ok) return toast(r.error);
     commit(true);
-    toast('Approved. Demo mode: nothing was sent.');
+    toast(r.completed ? 'Approved. Nothing was sent.' : 'Draft approved. Sending still needs your separate approval.');
+  }
+  function approveSend(t) {
+    const r = AP.approveSend(t, Date.now());
+    if (!r.ok) return toast(r.error);
+    commit(true);
+    toast('Sending approved and recorded. Not sent: external sending is disabled.');
+  }
+  function afterEdit(t, text) {
+    const cancelled = AP.checkChanged(t, Date.now());
+    commit(true);
+    toast(cancelled ? 'Your approval was cancelled. Review the complete revised version.' : text);
   }
 
   function sendBack(t, feedback) {
+    AP.reset(t, Date.now(), 'you sent it back for changes');
     t.status = 'pending'; t.feedback = feedback;
     t.notes = (t.notes ? t.notes + '\n' : '') + 'Feedback: ' + feedback;
     log(t, 'Sent back for changes: ' + feedback);
@@ -253,11 +270,43 @@ const Board = (() => {
   }
 
   function newTask() {
-    const t = { id: uid(), title: '', category: 'Admin', description: '', notes: '', assignee: '', status: 'pending', priority: 'Normal', due: '', external: true, output: '', proposedAction: '', feedback: '', history: [] };
+    const t = { id: uid(), title: '', category: 'Admin', description: '', notes: '', assignee: '', status: 'pending', priority: 'Normal', due: '', external: true, output: '', proposedAction: '', recipient: '', destination: '', feedback: '', history: [] };
     log(t, 'Task created');
     tasks.unshift(t); save();
     openTask(t.id);
     const inp = document.querySelector('#drawer .title-in'); if (inp) inp.focus();
+  }
+
+  // ---------- approval panel pieces ----------
+  let editDraftId = null;
+  function apTag(t) {
+    const c = AP.status(t).code;
+    return c === 'draft_approved' ? h('span', { class: 'tag ap', text: 'Draft approved' })
+      : c === 'send_approved' ? h('span', { class: 'tag ap', text: 'Send approved \u00b7 not sent' })
+      : c === 'invalidated' ? h('span', { class: 'tag apx', text: 'Approval cancelled' }) : null;
+  }
+  function packageFields(t, running) {
+    if (!AP.needsSend(t)) return h('p', { class: 'note', text: 'No external action. Approving only completes the task here.' });
+    const inp = (lbl, key, ph, logLabel) => field(lbl, h('input', { value: t[key] || '', placeholder: ph, disabled: running, 'data-pkg': key,
+      onchange: e => { t[key] = e.target.value.trim(); log(t, `${logLabel}: ${t[key] || 'cleared'}`); afterEdit(t, `${logLabel} saved.`); } }));
+    return h('div', { class: 'pkg' },
+      h('div', { class: 'grid2' }, inp('Recipient', 'recipient', 'Who would receive it', 'Recipient'), inp('Destination', 'destination', 'Where it would go, e.g. Email', 'Destination')),
+      inp('Proposed external action', 'proposedAction', 'What should happen once approved', 'Proposed action'));
+  }
+  function approvalStatusBox(t) {
+    const s = AP.status(t), a = t.approval;
+    if (s.code === 'none') return null;
+    const prev = a && a.previous;
+    return h('div', { class: 'apstat ' + s.code },
+      h('b', { text: s.text }),
+      s.code === 'invalidated' && prev ? h('details', {}, h('summary', { text: 'What you approved before' }),
+        h('div', { class: 'note', text: `Recipient: ${prev.recipient || 'none'} \u00b7 Destination: ${prev.destination || 'none'} \u00b7 Action: ${prev.action || 'none'}` }), h('pre', { class: 'prevdraft', text: prev.draft })) : null);
+  }
+  function suggestionBox(t) {
+    const s = t.suggestion; if (!s || s.state !== 'proposed' || t.status !== 'pending') return null;
+    const who = agents.find(x => x.id === s.agentId);
+    return h('div', { class: 'sugbox' }, h('b', { text: who ? `Michael suggests ${who.name}` : 'Michael has no suggestion' }), h('p', { text: s.reason }),
+      who ? h('div', { class: 'row', style: { marginBottom: '0' } }, h('button', { class: 'btn small go', onclick: () => { MC.confirm(t, who.id, agents, Date.now()); commit(true); toast(`Assigned to ${who.name}.`); }, text: `Confirm ${who.name}` })) : null);
   }
 
   // ---------- Transcriber (local Whisper, runs on this computer) ----------
@@ -403,24 +452,46 @@ const Board = (() => {
     }
     const isT = !!a && a.kind === 'transcriber';
     if (isT) { kids.push(recordingBlock(t, a, running)); if (setup === null && !setupLoading) loadSetup(); }
+    const editing = editDraftId === t.id && !running && !!t.output;
+    const draftTa = editing ? h('textarea', { id: 'draftEdit', rows: '10', style: { width: '100%' } }, t.output) : null;
     const outBlock = [
-      h('div', { class: 'sec', text: isT ? 'Transcript' : 'Output' }),
-      h('pre', { id: 'out', class: t.output ? '' : 'none', text: t.output || (isT ? 'No transcript yet. Choose a recording and press Start transcribing.' : a ? 'No output yet. Press Start work.' : 'No output yet. Assign a cat first.') }),
+      h('div', { class: 'sec', text: isT ? 'Transcript' : t.status === 'awaiting_approval' ? 'Complete draft' : 'Output' }),
+      editing ? draftTa : h('pre', { id: 'out', class: t.output ? '' : 'none', text: t.output || (isT ? 'No transcript yet. Choose a recording and press Start transcribing.' : a ? 'No output yet. Press Start work.' : 'No output yet. Assign a cat first.') }),
     ];
+    if (editing) outBlock.push(h('div', { class: 'row', style: { marginTop: '8px' } },
+      h('button', { class: 'btn small go', onclick: () => { const v = draftTa.value; editDraftId = null; if (v === t.output) return renderDrawer(); t.output = v; log(t, 'You edited the draft'); afterEdit(t, 'Draft saved.'); }, text: 'Save changes' }),
+      h('button', { class: 'btn small ghost', onclick: () => { editDraftId = null; renderDrawer(); }, text: 'Cancel' })));
+    else if (t.output && !running) outBlock.push(h('div', { class: 'row', style: { marginTop: '8px' } }, h('button', { class: 'btn small ghost', onclick: () => { editDraftId = t.id; renderDrawer(); }, text: 'Edit draft' })));
     if (isT && t.output) outBlock.push(h('div', { class: 'row', style: { marginTop: '8px' } },
       h('button', { class: 'btn small', onclick: () => copyTranscript(t), text: 'Copy transcript' }),
       h('button', { class: 'btn small', onclick: () => saveTranscript(t), text: 'Save as .txt' })));
     if (t.status === 'awaiting_approval') {
       const fb = h('textarea', { rows: '2', placeholder: 'What should change? (required to send back)' });
+      const ap = t.approval && t.approval.state;
+      const target = AP.target(t);
       kids.push(h('div', { class: 'review' },
         h('h3', { text: 'Your review' }),
+        h('div', { class: 'facts' },
+          h('span', {}, h('b', { text: 'Source: ' }), t.source || 'Created on the board'),
+          h('span', {}, h('b', { text: 'Assigned to: ' }), a ? a.name : 'Unassigned'),
+          h('span', {}, h('b', { text: 'Deadline: ' }), t.due || 'None'),
+          h('span', {}, h('b', { text: 'Status: ' }), st.label)),
+        approvalStatusBox(t),
         h('div', { class: 'action', text: t.proposedAction ? 'If approved: ' + t.proposedAction : 'No external action proposed' }),
         ...outBlock,
+        packageFields(t, running),
         h('div', { class: 'row', style: { marginTop: '10px' } },
-          h('button', { class: 'btn go', onclick: () => approve(t), text: 'Approve' }),
+          ap !== 'draft_approved' ? h('button', { class: 'btn go', onclick: () => approveDraft(t), text: AP.needsSend(t) ? 'Step 1: Approve draft' : 'Approve draft' }) : null,
+          ap === 'draft_approved' ? h('button', { class: 'btn go', onclick: () => approveSend(t), text: `Step 2: Approve sending${target ? ' to ' + target : ''}` }) : null,
           h('button', { class: 'btn ghost', onclick: () => { if (!fb.value.trim()) { fb.focus(); return toast('Write what should change first.'); } sendBack(t, fb.value.trim()); }, text: 'Send back' })),
+        AP.needsSend(t) ? h('p', { class: 'note', text: 'Approving only records your decision here. External sending is disabled in this milestone, so nothing is ever sent.' }) : null,
         fb));
+    } else if (t.approval && t.status === 'completed') {
+      kids.push(h('div', { class: 'review' }, h('h3', { text: 'Approval record' }), approvalStatusBox(t)));
+    } else if (t.approval && t.approval.state === 'invalidated') {
+      kids.push(h('div', { class: 'review' }, approvalStatusBox(t)));
     }
+    const sug = suggestionBox(t); if (sug) kids.push(sug);
 
     kids.push(h('div', { class: 'grid2' },
       field('Assigned to', select([['', 'Unassigned'], ...workers().map(x => [x.id, x.name])], t.assignee, v => {
@@ -464,8 +535,7 @@ const Board = (() => {
         : h('button', { class: 'btn', disabled: !a || (isT && !t.media), onclick: () => runTask(t), text: isT ? (t.output ? 'Transcribe again' : 'Start transcribing') : (t.output ? 'Run again' : 'Start work') }),
       h('div', { style: { flex: '1' } }, select(STATUSES.map(s => [s.key, 'Move to: ' + s.label]), t.status, v => { moveTask(t, v); renderDrawer(); }))));
 
-    if (t.status !== 'awaiting_approval') kids.push(...outBlock);
-    if (t.proposedAction && t.status !== 'awaiting_approval') kids.push(h('p', { style: { fontSize: '13px' }, text: 'Proposed action: ' + t.proposedAction }));
+    if (t.status !== 'awaiting_approval') { kids.push(...outBlock); if (AP.needsSend(t) && t.output) kids.push(packageFields(t, running)); }
 
     kids.push(h('div', { class: 'sec', text: 'Activity' }));
     kids.push(h('ul', { class: 'hist' }, histItems(t)));
@@ -508,7 +578,10 @@ const Board = (() => {
     if (code === 0) {
       const m = t.output.match(/^PROPOSED ACTION:\s*(.*)$/mi);
       t.proposedAction = m ? m[1].trim() : '';
-      t.output = t.output.replace(/^PROPOSED ACTION:.*$/mi, '').trim();
+      const rc = t.output.match(/^RECIPIENT:[ \t]*(.*)$/mi), ds = t.output.match(/^DESTINATION:[ \t]*(.*)$/mi);
+      if (rc && rc[1].trim()) t.recipient = rc[1].trim();
+      if (ds && ds[1].trim()) t.destination = ds[1].trim();
+      t.output = t.output.replace(/^(PROPOSED ACTION|RECIPIENT|DESTINATION):.*$/gmi, '').trim();
       t.status = 'awaiting_approval';
       log(t, 'Work ready for your review');
       toast(`${a ? a.name : 'A cat'} finished "${t.title || 'Untitled task'}". Ready for review.`);
@@ -523,6 +596,7 @@ const Board = (() => {
   function show(view) {
     const board = view === 'board';
     $el('viewOffice').hidden = board; $el('viewBoard').hidden = !board; $el('viewWhiskers').hidden = true;
+    const mv = $el('viewMichael'); if (mv) mv.hidden = true; const mt = $el('tabMichael'); if (mt) mt.classList.remove('active');
     $el('tabWhiskers').classList.remove('active');
     $el('addBtn').style.display = board ? 'none' : '';
     $el('tabOffice').classList.toggle('active', !board);
@@ -549,5 +623,5 @@ const Board = (() => {
     renderFilters();
   }
 
-  return { newTranscription, onTranscribe, showFilter: key => { filterCat = key; show('board'); renderFilters(); renderBoard(); }, init, onOutput, onDone, closeDrawer, getTasks: () => tasks, setTasks: l => { tasks = l; }, refresh, go, show, toast, avatar, workers, render: () => { renderFilters(); renderBoard(); }, save };
+  return { newTranscription, onTranscribe, commitTask: () => { save(); renderBoard(); if (openId) renderDrawer(); }, showFilter: key => { filterCat = key; show('board'); renderFilters(); renderBoard(); }, init, onOutput, onDone, closeDrawer, getTasks: () => tasks, setTasks: l => { tasks = l; }, refresh, go, show, toast, avatar, workers, render: () => { renderFilters(); renderBoard(); }, save };
 })();

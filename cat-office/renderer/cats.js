@@ -33,7 +33,12 @@ function drawPlant(ctx, x, y) {
 function drawDesk(ctx, x, y, working, t, kind) {
   rr(ctx, x - 70, y, 140, 50, 10); outline(ctx, '#c98b5b');
   rr(ctx, x - 26, y - 46, 52, 40, 6); outline(ctx, working ? '#8affc1' : '#5a5a7a');
-  if (kind === 'transcriber') {
+  if (kind === 'manager') {
+    // a checklist: the office manager keeps track of everything
+    ctx.fillStyle = INK;
+    for (let i = 0; i < 3; i++) { ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.strokeRect(x - 20, y - 38 + i * 11, 7, 7); ctx.fillRect(x - 8, y - 36 + i * 11, 22 - i * 4, 3); }
+    ctx.strokeStyle = '#2d7a46'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(x - 19, y - 34); ctx.lineTo(x - 17, y - 31); ctx.lineTo(x - 13, y - 38); ctx.stroke();
+  } else if (kind === 'transcriber') {
     // a little sound wave: it dances while the cat is listening, and rests flat otherwise
     ctx.fillStyle = INK;
     for (let i = 0; i < 7; i++) { const hgt = working ? 6 + Math.abs(Math.sin(t / 130 + i * 1.3)) * 22 : 4; ctx.fillRect(x - 21 + i * 6.5, y - 26 - hgt / 2, 4, hgt); }
@@ -71,10 +76,21 @@ function drawCat(ctx, x, y, color, state, t, selected, kind) {
     else { ctx.beginPath(); ctx.ellipse(s * 14, -6, 7, 9, 0, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = INK; ctx.stroke();
       ctx.beginPath(); ctx.arc(s * 14 + 1, -5, 4, 0, Math.PI * 2); ctx.fillStyle = INK; ctx.fill(); }
   }
+  // round glasses for the office manager
+  if (kind === 'manager') {
+    ctx.lineWidth = 3; ctx.strokeStyle = INK;
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(s * 14, -6, 11, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fill(); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(-3, -7); ctx.lineTo(3, -7); ctx.stroke();
+  }
   // nose + mouth + whiskers
   ctx.beginPath(); ctx.moveTo(-4, 6); ctx.lineTo(4, 6); ctx.lineTo(0, 11); ctx.closePath(); ctx.fillStyle = '#ff6b8b'; ctx.fill();
   ctx.beginPath(); ctx.moveTo(0, 11); ctx.quadraticCurveTo(-5, 18, -10, 14); ctx.moveTo(0, 11); ctx.quadraticCurveTo(5, 18, 10, 14); ctx.lineWidth = 2.5; ctx.strokeStyle = INK; ctx.stroke();
   for (const s of [-1, 1]) for (const dy of [0, 7]) { ctx.beginPath(); ctx.moveTo(s * 22, 6 + dy); ctx.lineTo(s * 44, 2 + dy * 1.4); ctx.lineWidth = 2; ctx.stroke(); }
+  // bow tie for the office manager
+  if (kind === 'manager') {
+    for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(0, 27); ctx.lineTo(s * 15, 20); ctx.lineTo(s * 15, 34); ctx.closePath(); outline(ctx, '#c1121f'); }
+    ctx.beginPath(); ctx.arc(0, 27, 4.5, 0, Math.PI * 2); outline(ctx, '#e5383b');
+  }
   // headphone cups and a tiny microphone
   if (kind === 'transcriber') {
     for (const s of [-1, 1]) { rr(ctx, s * 39 - 8, -18, 16, 30, 7); outline(ctx, '#2a9d8f'); ctx.beginPath(); ctx.arc(s * 39, -3, 3, 0, Math.PI * 2); ctx.fillStyle = '#e9fff9'; ctx.fill(); }

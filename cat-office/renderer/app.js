@@ -17,6 +17,7 @@ async function init() {
   window.cats.onDone(({ id, code }) => { Board.onDone(id, code); if (code !== 0) { state[id] = 'idle'; return; } state[id] = 'done'; setTimeout(() => { if (state[id] === 'done') state[id] = 'idle'; }, 4000); });
   await Board.init();
   await Whiskers.init();
+  Michael.init();
   requestAnimationFrame(loop);
 }
 
@@ -45,8 +46,11 @@ function select(id) {
   selected = id;
   const a = agents.find(x => x.id === id);
   $('empty').hidden = true; $('detail').hidden = false;
-  const monitor = a.kind === 'monitor', transcriber = a.kind === 'transcriber';
-  $('taskControls').hidden = monitor || transcriber; $('wBlock').hidden = !monitor; $('tBlock').hidden = !transcriber;
+  const monitor = a.kind === 'monitor', transcriber = a.kind === 'transcriber', manager = a.kind === 'manager';
+  $('taskControls').hidden = monitor || transcriber || manager; $('wBlock').hidden = !monitor; $('tBlock').hidden = !transcriber; $('mBlock').hidden = !manager;
+  const conn = a.connections && a.connections.email;
+  $('dConn').hidden = !conn;
+  $('dConn').textContent = conn === 'disconnected' ? 'Email: not connected. Mochi cannot read any mailbox. She still writes drafts here on the board. Connecting email is a later step.' : '';
   if (monitor) $('wSummary').textContent = Whiskers.summary();
   $('dName').textContent = a.name; $('dRole').textContent = a.role;
   renderLog();
@@ -77,6 +81,7 @@ $('hire').addEventListener('close', async () => {
   select(a.id);
 });
 
+$('mGo').onclick = () => Michael.showTab(true);
 $('tNew').onclick = () => Board.newTranscription(selected);
 $('tBoard').onclick = () => Board.show('board');
 $('wOpen').onclick = () => Whiskers.showTab();

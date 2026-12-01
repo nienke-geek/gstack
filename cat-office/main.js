@@ -11,7 +11,7 @@ let win;
 const running = new Map(); // agentId -> child process
 
 const DEFAULT_AGENTS = [
-  { id: 'a1', name: 'Mochi', role: 'Email follow-up writer', color: '#f4a259',
+  { id: 'a1', name: 'Mochi', role: 'Email follow-up writer', color: '#f4a259', connections: { email: 'disconnected' },
     prompt: 'You write short, warm, professional follow-up emails. Keep them under 120 words.' },
   { id: 'a2', name: 'Pixel', role: 'LinkedIn post writer', color: '#8ecae6',
     prompt: 'You write engaging LinkedIn posts with a strong first line, short paragraphs, and one clear takeaway.' },
@@ -26,6 +26,10 @@ const WHISKERS = { id: 'whiskers', name: 'Whiskers', role: 'WhatsApp Task Monito
 const TRANSCRIBER = { id: 'transcriber', name: 'Echo', role: 'Audio and video transcriber', color: '#ffd166', kind: 'transcriber',
   prompt: 'Transcribes speech from audio and video files on this computer with local Whisper. English and Dutch. Nothing leaves the computer.' };
 
+// Michael coordinates the office: he reviews open tasks and proposes a specialist for each. He only proposes. You confirm.
+const MICHAEL = { id: 'michael', name: 'Michael', role: 'Office Manager', color: '#ff9f9f', kind: 'manager',
+  prompt: 'Reviews open tasks and proposes a specialist for each, with a reason. Never assigns, sends or approves anything on his own.' };
+
 const storeFile = () => path.join(app.getPath('userData'), 'agents.json');
 const seededFile = () => path.join(app.getPath('userData'), 'agents-seeded.json');
 function loadAgents() {
@@ -35,12 +39,16 @@ function loadAgents() {
   if (!list.some(a => a.id === WHISKERS.id)) list.push({ ...WHISKERS });
   // Add the Transcriber once to an existing office. If you fire it later, it stays gone.
   let seeded = {}; try { seeded = JSON.parse(fs.readFileSync(seededFile(), 'utf8')); } catch { /* first run */ }
-  if (!seeded.transcriber) {
-    if (!list.some(a => a.id === TRANSCRIBER.id)) list.push({ ...TRANSCRIBER });
+  // Mochi's email is not connected. It starts that way, and nothing in this version can read any mailbox.
+  for (const a of list) if (/e-?mail/i.test(a.role || '') && a.kind == null && !a.connections) a.connections = { email: 'disconnected' };
+  const wantsEcho = !seeded.transcriber, wantsMichael = !seeded.michael;
+  if (wantsEcho || wantsMichael) {
+    if (wantsEcho && !list.some(a => a.id === TRANSCRIBER.id)) list.push({ ...TRANSCRIBER });
+    if (wantsMichael && !list.some(a => a.id === MICHAEL.id)) list.push({ ...MICHAEL });
     try {
       saveAgents(list);
-      fs.mkdirSync(path.dirname(seededFile()), { recursive: true }); fs.writeFileSync(seededFile(), JSON.stringify({ ...seeded, transcriber: true }));
-    } catch { /* nothing is marked as done, so Echo is offered again next launch */ }
+      fs.mkdirSync(path.dirname(seededFile()), { recursive: true }); fs.writeFileSync(seededFile(), JSON.stringify({ ...seeded, transcriber: true, michael: true }));
+    } catch { /* nothing is marked as done, so the new cats are offered again next launch */ }
   }
   return list;
 }
@@ -57,6 +65,8 @@ function runDemo(agent, task) {
   const pick = re => (task.match(re) || [])[1] || '';
   const title = pick(/^Task: (.*)$/m) || task.slice(0, 60);
   const category = pick(/^Category: (.*)$/m);
+  const recipient = (title.match(/\b(?:with|to|for|about)\s+([A-Z][\w&.-]*(?:\s+[A-Z][\w&.-]*)*)/) || [])[1] || 'Demo recipient';
+  const destinations = { 'Follow-ups': 'Email', 'Invoices & receipts': 'Email', 'Documents': 'Google Drive', 'Research': 'Email to you', 'Content': 'LinkedIn' };
   const actions = {
     'Follow-ups': 'Send this message to the contact',
     'Invoices & receipts': 'File the documents and send the message to the client',
@@ -69,6 +79,8 @@ function runDemo(agent, task) {
     'Reading the details and notes...\n',
     `Here is my draft for "${title}". This is demo output, so the text is a placeholder.\n\n`,
     '1. Step one done\n2. Step two done\n3. Ready for your review\n\n',
+    `RECIPIENT: ${recipient}\n`,
+    `DESTINATION: ${destinations[category] || 'Email'}\n`,
     `PROPOSED ACTION: ${actions[category] || 'Share the result with the recipient'}\n`,
   ];
   let i = 0;
@@ -81,6 +93,7 @@ function runDemo(agent, task) {
 
 function runAgent(agent, task) {
   if (agent.kind === 'monitor') return { ok: false, error: `${agent.name} is a monitor and does not run tasks.` };
+  if (agent.kind === 'manager') return { ok: false, error: `${agent.name} reviews and proposes. Open his tab and press Review pending work.` };
   if (agent.kind === 'transcriber') return { ok: false, error: `${agent.name} transcribes recordings. Open a task on the Task board, choose a file and press Start transcribing.` };
   if (running.has(agent.id)) return { ok: false, error: 'Already working' };
   if (DEMO) { runDemo(agent, task); return { ok: true }; }
