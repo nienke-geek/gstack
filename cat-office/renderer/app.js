@@ -18,6 +18,7 @@ async function init() {
   await Board.init();
   await Whiskers.init();
   Michael.init();
+  await Autowork.init();
   requestAnimationFrame(loop);
 }
 

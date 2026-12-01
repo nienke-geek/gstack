@@ -88,7 +88,7 @@ function runDemo(agent, task) {
   const t = setInterval(() => {
     if (i < lines.length) send('agent:output', { id: agent.id, text: lines[i++] });
     else { clearInterval(t); running.delete(agent.id); send('agent:done', { id: agent.id, code: 0 }); }
-  }, 600);
+  }, +process.env.CAT_DEMO_DELAY_MS || 600);
   running.set(agent.id, { kill: () => { clearInterval(t); running.delete(agent.id); send('agent:done', { id: agent.id, code: null }); } });
 }
 
@@ -179,6 +179,10 @@ function startWatch() {
     onEvent: e => { send('watch:event', e); pushWatch(); }, pollMs: +process.env.CAT_WATCH_POLL_MS || undefined, stableMs: process.env.CAT_WATCH_STABLE_MS ? +process.env.CAT_WATCH_STABLE_MS : undefined });
   watcher.start(watchCfg.paused);
 }
+// Auto-work settings and its alerts (small). The claims that stop a task from being started twice live on the tasks themselves.
+const autoworkFile = () => path.join(app.getPath('userData'), 'autowork.json');
+ipcMain.handle('autowork:load', () => { try { return JSON.parse(fs.readFileSync(autoworkFile(), 'utf8')); } catch { return null; } });
+ipcMain.handle('autowork:save', (_e, state) => { fs.mkdirSync(path.dirname(autoworkFile()), { recursive: true }); fs.writeFileSync(autoworkFile(), JSON.stringify(state)); return true; });
 ipcMain.handle('watch:status', () => watchStatus());
 ipcMain.handle('watch:choose', async () => {
   const r = await dialog.showOpenDialog(win, { title: 'Choose the folder where you save your WhatsApp exports', properties: ['openDirectory'] });

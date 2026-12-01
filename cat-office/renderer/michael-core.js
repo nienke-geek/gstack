@@ -88,7 +88,7 @@
       const locked = t.status !== 'pending';
       const suggestion = locked ? null : propose(t, agents);
       return { taskId: t.id, title: t.title || 'Untitled task', source: t.source || '', status: t.status, assignee: t.assignee || '', due: t.due || '', dueText: due ? due.text : '', dueDays: due ? due.days : null,
-        followUp: !!t.needsFollowUp, reminder: !!t.reminder, priority: t.priority, locked, suggestion };
+        followUp: !!t.needsFollowUp, reminder: !!t.reminder, needsInput: !!t.needsInput, priority: t.priority, locked, suggestion };
     }).sort((a, b) => ((a.dueDays == null ? 1e6 : a.dueDays) - (b.dueDays == null ? 1e6 : b.dueDays)) || (PRIO[a.priority] - PRIO[b.priority]));
     const overdue = items.filter(i => i.dueDays != null && i.dueDays < 0);
     const soon = items.filter(i => i.dueDays != null && i.dueDays >= 0 && i.dueDays <= dueSoonDays);
@@ -100,6 +100,7 @@
       unassigned: items.filter(i => !i.assignee).length,
       overdue, dueSoon: soon,
       followUps: items.filter(i => i.followUp),
+      needsInput: items.filter(i => i.needsInput).length,
       reminders: items.filter(i => i.reminder).length,
       needsReview: whiskersReviews,
     };
@@ -112,6 +113,7 @@
     out.push(sum.overdue.length ? `${sum.overdue.length} overdue: ${sum.overdue.slice(0, 3).map(i => `"${i.title}" (${i.dueText})`).join('; ')}${sum.overdue.length > 3 ? '...' : ''}.` : 'Nothing is overdue.');
     out.push(sum.dueSoon.length ? `${sum.dueSoon.length} due in the next 7 days: ${sum.dueSoon.slice(0, 3).map(i => `"${i.title}" (${i.dueText})`).join('; ')}${sum.dueSoon.length > 3 ? '...' : ''}.` : 'Nothing else is due in the next 7 days.');
     out.push(sum.followUps.length ? `${sum.followUps.length} older task${sum.followUps.length === 1 ? '' : 's'} flagged "Needs follow-up".` : 'No tasks are flagged "Needs follow-up".');
+    if (sum.needsInput) out.push(`${sum.needsInput} task${sum.needsInput === 1 ? '' : 's'} need${sum.needsInput === 1 ? 's' : ''} your input (Auto-work could not decide or finish).`);
     out.push(sum.needsReview ? `${sum.needsReview} item${sum.needsReview === 1 ? '' : 's'} from Whiskers still waiting in Needs review.` : 'Nothing is waiting in Whiskers\' Needs review.');
     return out;
   }

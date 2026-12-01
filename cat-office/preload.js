@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('cats', {
   transcribeStart: (agentId, taskId, language) => ipcRenderer.invoke('transcribe:start', { agentId, taskId, language }),
   transcribeSave: (text, name) => ipcRenderer.invoke('transcribe:save', { text, name }),
   onTranscribe: cb => ipcRenderer.on('transcribe:event', (_e, p) => cb(p)),
+  autoworkLoad: () => ipcRenderer.invoke('autowork:load'),
+  autoworkSave: state => ipcRenderer.invoke('autowork:save', state),
   watchStatus: () => ipcRenderer.invoke('watch:status'),
   watchChoose: () => ipcRenderer.invoke('watch:choose'),
   watchSet: action => ipcRenderer.invoke('watch:set', { action }),

@@ -16,6 +16,7 @@ const Whiskers = (() => {
   const $ = id => document.getElementById(id);
   const persist = () => window.cats.whiskersSave(S);
   const unread = () => S.notifications.filter(n => !n.read).length;
+  const unreadAll = () => unread() + (typeof Autowork !== 'undefined' ? Autowork.unread() : 0);   // Michael's alerts share the bell
   const openReviews = () => (S ? S.reviews.filter(r => r.status === 'open') : []);
   const setCat = st => { if (typeof state !== 'undefined') state[ID] = st; };
   const agent = () => agents.find(a => a.id === ID);
@@ -265,16 +266,19 @@ const Whiskers = (() => {
   async function resetState() { return startOver(true); }
 
   // ---------- notifications ----------
-  const KIND = { export: ['Export folder', 'rv'], task: ['New task', 'tk'], review: ['Needs review', 'rv'], summary: ['Daily summary', 'sm'], followup: ['Follow-up', 'fu'], status: ['Status', 'st'] };
+  const KIND = { ready: ['Ready for approval', 'tk'], input: ['Needs your input', 'rv'], export: ['Export folder', 'rv'], task: ['New task', 'tk'], review: ['Needs review', 'rv'], summary: ['Daily summary', 'sm'], followup: ['Follow-up', 'fu'], status: ['Status', 'st'] };
   function renderBell() {
-    const n = unread();
+    const n = unreadAll();
     const badge = $('bellCount'); badge.textContent = String(n); badge.hidden = n === 0;
     const p = $('bellPanel'); p.replaceChildren();
     p.append(h('div', { class: 'bell-head' }, h('b', { text: 'Whiskers alerts' }),
-      h('button', { class: 'btn small ghost', disabled: n === 0, onclick: e => { e.stopPropagation(); S.notifications.forEach(x => { x.read = true; }); persist(); applyAlert(); renderAll(); }, text: 'Mark all read' })));
-    if (!S.notifications.length) p.append(h('div', { class: 'empty-col', text: 'No alerts yet. Import a chat export on the Whiskers tab.' }));
-    S.notifications.slice(0, 12).forEach(x => {
+      h('button', { class: 'btn small ghost', disabled: n === 0, onclick: e => { e.stopPropagation(); S.notifications.forEach(x => { x.read = true; }); if (typeof Autowork !== 'undefined') Autowork.markAllRead(); persist(); applyAlert(); renderAll(); }, text: 'Mark all read' })));
+    const items = [...S.notifications.map(x => ({ src: 'w', x })), ...(typeof Autowork !== 'undefined' ? Autowork.alerts().map(x => ({ src: 'a', x })) : [])].sort((a, b) => b.x.at - a.x.at).slice(0, 12);
+    if (!items.length) p.append(h('div', { class: 'empty-col', text: 'No alerts yet. Import a chat export on the Whiskers tab.' }));
+    items.forEach(({ src, x }) => {
       const [label, cls] = KIND[x.kind] || ['Alert', 'tk'];
+      if (src === 'a') { p.append(h('button', { class: 'bell-item' + (x.read ? '' : ' unread'), onclick: () => { Autowork.markRead(x.id); $('bellPanel').hidden = true; renderBell(); Board.go(x.taskId || ''); } },
+        h('span', { class: 'tag ' + cls, text: label }), h('span', { class: 'bell-title', text: x.title }), h('small', { text: ago(x.at) }))); return; }
       p.append(h('button', { class: 'bell-item' + (x.read ? '' : ' unread'),
         onclick: () => { x.read = true; persist(); $('bellPanel').hidden = true; applyAlert(); renderAll(); if (x.kind === 'summary' || x.kind === 'export') showTab(); else Board.go(x.taskId || ''); } },
         h('span', { class: 'tag ' + cls, text: label }), h('span', { class: 'bell-title', text: x.title }), h('small', { text: ago(x.at) })));
@@ -568,5 +572,5 @@ const Whiskers = (() => {
   function removeCoworker(name) { S.settings.coworkers = S.settings.coworkers.filter(n => n !== name); persist(); renderAll(); }
   const summary = () => `${plural(openReviews().length, 'item')} waiting in Needs review. ${plural(unread(), 'unread alert')}.`;
 
-  return { applyDeadlineReview, followUpDays, coworkers, addCoworker, removeCoworker, init, openReviews, createFromReview, mergeReview, dismissReview, applyStatusReview, resetState, showTab, summary, unread: () => (S ? unread() : 0), check: () => showTab() };
+  return { refreshBell: () => { if (S) renderBell(); }, applyDeadlineReview, followUpDays, coworkers, addCoworker, removeCoworker, init, openReviews, createFromReview, mergeReview, dismissReview, applyStatusReview, resetState, showTab, summary, unread: () => (S ? unread() : 0), check: () => showTab() };
 })();

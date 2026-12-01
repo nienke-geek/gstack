@@ -70,7 +70,7 @@ const Board = (() => {
     const q = search.trim().toLowerCase();
     return tasks.filter(t =>
       (filterCat === 'archived' ? !!t.archived : !t.archived) &&
-      (filterCat === 'all' || filterCat === 'archived' || (filterCat === 'followup' ? !!t.needsFollowUp : filterCat === 'other' ? t.forWho === 'other' : filterCat === 'src' ? t.source === WA : filterCat === 'none' ? !agentOf(t) : t.assignee === filterCat)) &&
+      (filterCat === 'all' || filterCat === 'archived' || (filterCat === 'followup' ? !!t.needsFollowUp : filterCat === 'needsinput' ? !!t.needsInput : filterCat === 'other' ? t.forWho === 'other' : filterCat === 'src' ? t.source === WA : filterCat === 'none' ? !agentOf(t) : t.assignee === filterCat)) &&
       (filterCategory === 'all' || t.category === filterCategory) &&
       (!q || (t.title + ' ' + t.description + ' ' + t.notes).toLowerCase().includes(q)));
   }
@@ -85,6 +85,8 @@ const Board = (() => {
     chips.append(mk('other', [avatar(null), 'For ' + (coworkers().join(' / ') || 'co-workers')]));
     const nFU = tasks.filter(t => t.needsFollowUp && !t.archived).length, nAr = tasks.filter(t => t.archived).length;
     chips.append(mk('followup', `Needs follow-up (${nFU})`, 'fu'));
+    const nNI = tasks.filter(t => t.needsInput && !t.archived).length;
+    chips.append(mk('needsinput', `Needs your input (${nNI})`, 'fu'));
     chips.append(mk('archived', `Archived (${nAr})`, 'ar'));
     const sel = $el('catFilter'); sel.replaceChildren(
       h('option', { value: 'all', text: 'All categories', selected: filterCategory === 'all' }),
@@ -100,6 +102,8 @@ const Board = (() => {
         h('span', { class: 'tag', style: { background: CAT_COLORS[t.category] || '#eee' }, text: t.category }),
         t.reminder ? h('span', { class: 'tag rem', text: 'Reminder' }) : null,
         apTag(t),
+        t.needsInput ? h('span', { class: 'tag apx', text: 'Needs your input' }) : null,
+        t.autowork && t.autowork.by === 'auto' && ['running', 'done'].includes(t.autowork.state) ? h('span', { class: 'tag ap', text: 'Auto-work' }) : null,
         t.priority === 'High' ? h('span', { class: 'prio', text: 'High' }) : null),
       h('div', { class: 'card-title', text: t.title || 'Untitled task' }),
       t.needsFollowUp ? h('div', { class: 'fubadge', text: `Needs follow-up \u00b7 ${WhiskersCore.ageDays(t, Date.now())} days` }) : null,
@@ -201,6 +205,12 @@ const Board = (() => {
     }
   }
 
+  // ---------- Auto-work hooks ----------
+  const isRunning = id => Object.values(runs).includes(id);
+  const running = () => ({ ...runs });
+  const saveNow = () => { clearTimeout(saveTimer); return window.cats.tasksSave(tasks); };
+  const startTask = id => { const t = get(id); return t ? runTask(t) : Promise.resolve(); };
+
   // ---------- actions ----------
   function moveTask(t, to) {
     if (t.status === to) return;
@@ -227,6 +237,7 @@ const Board = (() => {
     const a = agentOf(t);
     if (!a) return toast('Assign a cat first.');
     if (runs[a.id]) return toast(`${a.name} is busy with another task.`);
+    t.needsInput = null;   // starting it yourself answers whatever Auto-work was asking
     if (a.kind === 'transcriber') return runTranscription(t, a);
     runs[a.id] = t.id; state[a.id] = 'working';
     AP.reset(t, Date.now(), 'the work was started again');
@@ -438,6 +449,8 @@ const Board = (() => {
       h('button', { class: 'x', title: 'Close', 'aria-label': 'Close', onclick: closeDrawer, text: 'x' })));
     kids.push(h('input', { class: 'title-in', value: t.title, placeholder: 'Task title', onchange: e => { t.title = e.target.value.trim(); log(t, 'Title changed'); commit(false); } }));
 
+    if (t.needsInput) kids.push(h('div', { class: 'fubox', id: 'needsInputBox', style: { background: '#ffd9d9' } }, h('b', { text: 'Needs your input' }), h('p', { text: t.needsInput.reason }),
+      h('div', { class: 'row', style: { marginBottom: 0 } }, h('button', { class: 'btn small', onclick: () => Autowork.tryAgain(t.id), text: 'Try again with Auto-work' }), h('button', { class: 'btn small ghost', onclick: () => Autowork.takeMyself(t.id), text: 'I will handle it' }))));
     if (t.archived) {
       kids.push(h('div', { class: 'fubox arch' }, h('b', { text: 'Archived' }), h('p', { text: 'You archived this task. It was not marked completed.' }),
         h('button', { class: 'btn small', onclick: () => { WhiskersCore.restoreTask(t, Date.now()); commit(true); toast('Restored.'); }, text: 'Restore' })));
@@ -559,6 +572,7 @@ const Board = (() => {
     save(); renderBoard();
     const d = $el('drawer');
     if (!d.contains(document.activeElement)) renderDrawer();
+    if (typeof Autowork !== 'undefined') Autowork.poke();   // new tasks (for example from an import) are picked up right away
   }
   function addTasks(list) { tasks.unshift(...list.filter(t => !tasks.some(x => x.id === t.id))); }
   function go(id) { show('board'); if (id && get(id)) openTask(id); else { const r = $el('reviews'); if (r && !r.hidden) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }
@@ -571,6 +585,11 @@ const Board = (() => {
   }
 
   function onDone(agentId, code) {
+    const t = get(runs[agentId]);
+    onDoneInner(agentId, code);
+    if (t && typeof Autowork !== 'undefined') Autowork.onDone(t, code);   // only acts on tasks Auto-work started
+  }
+  function onDoneInner(agentId, code) {
     const t = get(runs[agentId]); if (!t) return;
     delete runs[agentId];
     const a = agents.find(x => x.id === agentId);
@@ -623,5 +642,5 @@ const Board = (() => {
     renderFilters();
   }
 
-  return { newTranscription, onTranscribe, commitTask: () => { save(); renderBoard(); if (openId) renderDrawer(); }, showFilter: key => { filterCat = key; show('board'); renderFilters(); renderBoard(); }, init, onOutput, onDone, closeDrawer, getTasks: () => tasks, setTasks: l => { tasks = l; }, refresh, go, show, toast, avatar, workers, render: () => { renderFilters(); renderBoard(); }, save };
+  return { isRunning, running, saveNow, startTask, newTranscription, onTranscribe, commitTask: () => { save(); renderBoard(); if (openId) renderDrawer(); }, showFilter: key => { filterCat = key; show('board'); renderFilters(); renderBoard(); }, init, onOutput, onDone, closeDrawer, getTasks: () => tasks, setTasks: l => { tasks = l; }, refresh, go, show, toast, avatar, workers, render: () => { renderFilters(); renderBoard(); }, save };
 })();

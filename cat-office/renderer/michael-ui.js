@@ -73,6 +73,7 @@ const Michael = (() => {
         h('button', { id: 'mReview', class: 'btn go', onclick: run, text: 'Review pending work' })),
       h('p', { class: 'mhint', text: 'Michael looks at your open tasks, deadlines and follow-ups, and proposes a specialist for each task. He only proposes. Nothing is assigned until you confirm or change it.' }),
     ];
+    kids.push(h('div', { id: 'autoSlot' }));
     if (!last) kids.push(h('div', { class: 'mcard' }, h('p', { style: { margin: 0 }, text: 'Press "Review pending work" to see where things stand.' })));
     else {
       kids.push(h('div', { class: 'mcard', id: 'mSummary' }, h('h3', { text: 'Where things stand' }), h('ul', {}, MC.lines(last.summary).map(l => h('li', { text: l })))));
@@ -81,6 +82,7 @@ const Michael = (() => {
       kids.push(...(rows.length ? rows : [h('div', { class: 'mcard', text: 'No open tasks.' })]));
     }
     root.replaceChildren(...kids);
+    if (typeof Autowork !== 'undefined') Autowork.renderCard();
   }
 
   function showTab(andRun) {
@@ -92,5 +94,5 @@ const Michael = (() => {
   }
 
   function init() { $('tabMichael').onclick = () => showTab(false); render(); }
-  return { init, showTab, run, render, last: () => last };
+  return { init, showTab, run, render, last: () => last, refreshCounts: () => {} };
 })();
